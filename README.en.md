@@ -15,11 +15,11 @@ Files and folders can be mixed, and a multi-selection is handled as a single bat
 
 Grab it from **[Releases](../../releases)** (Windows 10/11, no Python needed).
 Unzip `RenameTime.zip`, then double-click `install.bat` once (or run `RenameTime.exe --register`)
-to register the context menu.
+to register the context menu; double-click `uninstall.bat` to remove it.
 
 | File | Size | Notes |
 |---|---|---|
-| `RenameTime.zip` | 12.8 MB | **The only package.** Unpacks to a `RenameTime` folder (`RenameTime.exe`, `_internal`, `relay.vbs`, `install.bat`). **Keep the whole folder together** — copying only the exe will not work |
+| `RenameTime.zip` | 12.7 MB | **The only package.** Unpacks to a `RenameTime` folder (`RenameTime.exe`, `_internal`, `relay.vbs`, `install.bat`, `uninstall.bat`). **Keep the whole folder together** — copying only the exe will not work |
 
 > There is only one form of the program: unzip and run, no installer, loaded directly from the
 > folder (no self-extraction on launch). Multi-selection is relayed by `relay.vbs` so the main
@@ -175,8 +175,8 @@ You can also double-click `RenameTime.exe`, open the **Context menu** tab and cl
 **Register to context menu**.
 
 > Registration writes to the per-user registry (`HKCU\Software\Classes`) — **no administrator
-> rights needed**. To uninstall, click "Remove from context menu" in the settings and delete the
-> whole `RenameTime` folder. Re-register after moving the folder (the registry stores the
+> rights needed**. To uninstall, double-click `uninstall.bat` (same as `RenameTime.exe --unregister`),
+> or click "Remove from context menu" in the settings, then delete the whole `RenameTime` folder. Re-register after moving the folder (the registry stores the
 > absolute path of `relay.vbs`).
 
 ## 2. Options
@@ -256,6 +256,7 @@ Useful strftime codes: `%Y` year (4 digits), `%y` year (2 digits), `%m` month, `
 ```bat
 RenameTime.exe                  open the settings window
 install.bat                     register the context menu (same as RenameTime.exe --register)
+uninstall.bat                   remove the context menu (same as RenameTime.exe --unregister)
 RenameTime.exe --register       register the context menu
 RenameTime.exe --unregister     remove the context menu
 RenameTime.exe --status         show the registration status
@@ -318,7 +319,8 @@ A: The program calls the `\\?\` long-path API internally, so those work fine.
 | `i18n.py` | i18n string tables (129 entries × 4 languages) |
 | `relay.vbs` | Context-menu relay script (shipped next to the exe; per-item lightweight script, one main process) |
 | `install.bat` | One-click context-menu registration (included in the zip) |
-| `RenameTime/` | Prebuilt program folder (see [Releases](../../releases)): `RenameTime.exe` + `_internal` + `relay.vbs` + `install.bat` |
+| `uninstall.bat` | One-click context-menu removal (included in the zip) |
+| `RenameTime/` | Prebuilt program folder (see [Releases](../../releases)): `RenameTime.exe` + `_internal` + `relay.vbs` + `install.bat` + `uninstall.bat` |
 | `test_i18n.py` | i18n module self-test (key alignment, placeholders, fallback — 19 assertions) |
 | `test_engine.py` | Rename engine self-test (26 assertions) |
 | `test_queue.py` | Batch queue regression test (bad-line tolerance, concurrent append, stale lock recovery — 18 assertions) |
@@ -347,11 +349,11 @@ python -m PyInstaller --onedir --windowed --name RenameTime --icon app_icon.ico 
     --exclude-module hashlib --exclude-module _hashlib --exclude-module _ssl ^
     --exclude-module ssl --exclude-module wx.html --exclude-module email ^
     --exclude-module tarfile rename_time.py
-copy relay.vbs install.bat build\dist\RenameTime\
+copy relay.vbs install.bat uninstall.bat build\dist\RenameTime\
 ```
 
-> You can also build with `RenameTime.spec` (onedir config), then copy `relay.vbs` and
-> `install.bat` into the output folder. Never exclude `gettext` (argparse imports it on
+> You can also build with `RenameTime.spec` (onedir config), then copy `relay.vbs`,
+> `install.bat` and `uninstall.bat` into the output folder. Never exclude `gettext` (argparse imports it on
 > Python 3.13; the app crashes on launch without it). `i18n.py` is picked up automatically by
 > PyInstaller as a dependency.
 

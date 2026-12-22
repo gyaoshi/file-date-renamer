@@ -14,11 +14,11 @@
 ## 下载
 
 前往 **[Releases](../../releases)** 下载（Windows 10/11，无需安装 Python）。
-下载 `RenameTime.zip` 解压后双击 `install.bat`（或 `RenameTime.exe --register`）注册一次右键菜单即可使用。
+下载 `RenameTime.zip` 解压后双击 `install.bat`（或 `RenameTime.exe --register`）注册一次右键菜单即可使用；双击 `uninstall.bat` 可注销右键菜单。
 
 | 文件 | 大小 | 说明 |
 |---|---|---|
-| `RenameTime.zip` | 12.8 MB | **唯一发行包**。解压得到一个 `RenameTime` 文件夹（含 `RenameTime.exe`、`_internal`、`relay.vbs`、`install.bat`），**整个文件夹一起用**，不要只拷 exe |
+| `RenameTime.zip` | 12.7 MB | **唯一发行包**。解压得到一个 `RenameTime` 文件夹（含 `RenameTime.exe`、`_internal`、`relay.vbs`、`install.bat`、`uninstall.bat`），**整个文件夹一起用**，不要只拷 exe |
 
 > 程序只有这一种形态：解压即用，无需安装，直接从文件夹加载（不会每次启动自解压）。
 > 右键多选由 `relay.vbs` 转发，主程序始终只起一个进程。
@@ -152,7 +152,7 @@
 也可以双击 `RenameTime.exe` 打开设置界面，在 **「右键菜单」** 标签页点 **【注册到右键菜单】**。
 
 > 注册只写入当前用户的注册表（`HKCU\Software\Classes`），**不需要管理员权限**；
-> 卸载时在设置里点【从右键菜单移除】，再删除整个 `RenameTime` 文件夹即可。
+> 注销时双击 `uninstall.bat`（等价于 `RenameTime.exe --unregister`），或在设置里点【从右键菜单移除】，之后删除整个 `RenameTime` 文件夹即可。
 > 移动文件夹位置后需要重新注册一次（右键菜单记录的是 `relay.vbs` 的绝对路径）。
 
 ## 二、功能选项（设置界面）
@@ -217,6 +217,7 @@
 ```bat
 RenameTime.exe                  打开设置界面
 install.bat                     注册右键菜单（等价于 RenameTime.exe --register）
+uninstall.bat                   注销右键菜单（等价于 RenameTime.exe --unregister）
 RenameTime.exe --register      注册右键菜单
 RenameTime.exe --unregister    注销右键菜单
 RenameTime.exe --status        查看注册状态
@@ -267,7 +268,8 @@ A：程序内部使用 `\\?\` 长路径 API 调用，正常支持。
 | `i18n.py` | 多语言词条模块（中/英/日/俄，129 词条 × 4 语言） |
 | `relay.vbs` | 右键菜单转发脚本（打包时放在 exe 同目录；多选时只起轻量脚本，主程序单进程处理） |
 | `install.bat` | 一键注册右键菜单（打包进 zip） |
-| `RenameTime/` | 编译好的程序文件夹（见 [Releases](../../releases)）：`RenameTime.exe` + `_internal` + `relay.vbs` + `install.bat` |
+| `uninstall.bat` | 一键注销右键菜单（打包进 zip） |
+| `RenameTime/` | 编译好的程序文件夹（见 [Releases](../../releases)）：`RenameTime.exe` + `_internal` + `relay.vbs` + `install.bat` + `uninstall.bat` |
 | `test_i18n.py` | 多语言模块自测（键对齐、占位符、格式化与回退，19 项断言） |
 | `test_engine.py` | 重命名引擎自测脚本（26 项断言） |
 | `test_queue.py` | 右键聚合队列回归测试（坏行容忍、并发追加、残留锁恢复，18 项断言） |
@@ -297,10 +299,10 @@ python -m PyInstaller --onedir --windowed --name RenameTime --icon app_icon.ico 
     --exclude-module hashlib --exclude-module _hashlib --exclude-module _ssl ^
     --exclude-module ssl --exclude-module wx.html --exclude-module email ^
     --exclude-module tarfile rename_time.py
-copy relay.vbs install.bat build\dist\RenameTime\
+copy relay.vbs install.bat uninstall.bat build\dist\RenameTime\
 ```
 
-> 也可以直接用仓库里的 `RenameTime.spec`（onedir 配置）打包，再把 `relay.vbs`、`install.bat`
+> 也可以直接用仓库里的 `RenameTime.spec`（onedir 配置）打包，再把 `relay.vbs`、`install.bat`、`uninstall.bat`
 > 复制到输出目录。注意**不要排除 `gettext`**（argparse 在 Python 3.13 会导入它，排除后启动即崩）；
 > `excludes` 每项都经源码核实为无引用，误删会退回 15 MB 且可能崩溃。
 > 注意：`i18n.py` 会被 PyInstaller 自动作为依赖打包，无需单独列出。

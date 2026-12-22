@@ -17,11 +17,11 @@
 Загрузите из раздела **[Releases](../../releases)**
 (Windows 10/11, Python не требуется). Распакуйте `RenameTime.zip` и один раз
 дважды щёлкните `install.bat` (или выполните `RenameTime.exe --register`), чтобы
-зарегистрировать контекстное меню.
+зарегистрировать контекстное меню; двойной щелчок по `uninstall.bat` снимает регистрацию.
 
 | Файл | Размер | Примечания |
 |---|---|---|
-| `RenameTime.zip` | 12,8 МБ | **Единственный пакет.** Распаковывается в папку `RenameTime` (`RenameTime.exe`, `_internal`, `relay.vbs`, `install.bat`). **Переносите всю папку целиком** — один exe работать не будет |
+| `RenameTime.zip` | 12,7 МБ | **Единственный пакет.** Распаковывается в папку `RenameTime` (`RenameTime.exe`, `_internal`, `relay.vbs`, `install.bat`, `uninstall.bat`). **Переносите всю папку целиком** — один exe работать не будет |
 
 > Программа поставляется только в таком виде: распаковал и пользуйся, без установки,
 > загружается прямо из папки (без самораспаковки при запуске). При множественном выборе
@@ -186,8 +186,9 @@ PyInstaller включает в сборку библиотеки, которы�
 и нажать **«Зарегистрировать в контекстном меню»**.
 
 > Регистрация выполняется в реестре текущего пользователя (`HKCU\Software\Classes`) —
-> **права администратора не требуются**. Для удаления нажмите «Убрать из контекстного меню»,
-> затем удалите всю папку `RenameTime`. После перемещения папки зарегистрируйте заново
+> **права администратора не требуются**. Для удаления дважды щёлкните `uninstall.bat` (то же,
+> что `RenameTime.exe --unregister`), либо нажмите «Убрать из контекстного меню», затем удалите
+> всю папку `RenameTime`. После перемещения папки зарегистрируйте заново
 > (в реестре хранится абсолютный путь к `relay.vbs`).
 
 ## 2. Настройки
@@ -267,6 +268,7 @@ PyInstaller включает в сборку библиотеки, которы�
 ```bat
 RenameTime.exe                  открыть окно настроек
 install.bat                     зарегистрировать контекстное меню (= RenameTime.exe --register)
+uninstall.bat                   убрать контекстное меню (= RenameTime.exe --unregister)
 RenameTime.exe --register       зарегистрировать контекстное меню
 RenameTime.exe --unregister     убрать контекстное меню
 RenameTime.exe --status         показать состояние регистрации
@@ -331,7 +333,8 @@ RenameTime.exe --drain          собрать очередь relay.vbs и вы�
 | `i18n.py` | Таблицы переводов (129 записей × 4 языка) |
 | `relay.vbs` | Скрипт-ретранслятор контекстного меню (кладётся рядом с exe; лёгкий вызов на каждый пункт, один главный процесс) |
 | `install.bat` | Регистрация контекстного меню в один щелчок (входит в zip) |
-| `RenameTime/` | Готовая папка программы (см. [Releases](../../releases)): `RenameTime.exe` + `_internal` + `relay.vbs` + `install.bat` |
+| `uninstall.bat` | Удаление контекстного меню в один щелчок (входит в zip) |
+| `RenameTime/` | Готовая папка программы (см. [Releases](../../releases)): `RenameTime.exe` + `_internal` + `relay.vbs` + `install.bat` + `uninstall.bat` |
 | `test_i18n.py` | Самопроверка модуля i18n (соответствие ключей, подстановки, запасные значения — 19 проверок) |
 | `test_engine.py` | Самопроверка механизма переименования (26 проверок) |
 | `test_queue.py` | Регрессионный тест очереди пакетов (битые строки, параллельная запись, восстановление блокировки — 18 проверок) |
@@ -360,11 +363,11 @@ python -m PyInstaller --onedir --windowed --name RenameTime --icon app_icon.ico 
     --exclude-module hashlib --exclude-module _hashlib --exclude-module _ssl ^
     --exclude-module ssl --exclude-module wx.html --exclude-module email ^
     --exclude-module tarfile rename_time.py
-copy relay.vbs install.bat build\dist\RenameTime\
+copy relay.vbs install.bat uninstall.bat build\dist\RenameTime\
 ```
 
 > Можно также собрать по `RenameTime.spec` (конфигурация onedir), затем скопировать
-> `relay.vbs` и `install.bat` в папку результата. Никогда не исключайте `gettext`
+> `relay.vbs`, `install.bat` и `uninstall.bat` в папку результата. Никогда не исключайте `gettext`
 > (argparse импортирует его в Python 3.13; без него программа падает при запуске).
 > `i18n.py` подхватывается PyInstaller автоматически как зависимость.
 

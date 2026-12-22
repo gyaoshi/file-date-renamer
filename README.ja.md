@@ -15,11 +15,11 @@
 
 **[Releases](../../releases)** からダウンロードしてください
 （Windows 10/11 用。Python のインストールは不要）。
-`RenameTime.zip` を解凍し、`install.bat` を一度ダブルクリック（または `RenameTime.exe --register`）すれば登録完了です。
+`RenameTime.zip` を解凍し、`install.bat` を一度ダブルクリック（または `RenameTime.exe --register`）すれば登録完了です。`uninstall.bat` をダブルクリックすると登録を解除できます。
 
 | ファイル | サイズ | 備考 |
 |---|---|---|
-| `RenameTime.zip` | 12.8 MB | **唯一の配布パッケージ**。解凍すると `RenameTime` フォルダ（`RenameTime.exe`、`_internal`、`relay.vbs`、`install.bat`）になります。**フォルダごと使ってください**（exe 単体では動作しません） |
+| `RenameTime.zip` | 12.7 MB | **唯一の配布パッケージ**。解凍すると `RenameTime` フォルダ（`RenameTime.exe`、`_internal`、`relay.vbs`、`install.bat`、`uninstall.bat`）になります。**フォルダごと使ってください**（exe 単体では動作しません） |
 
 > 配布形態はこの 1 つだけです。解凍してそのまま使え、インストール不要で、フォルダから直接
 > 読み込みます（起動時の自己解凍はありません）。複数選択時は `relay.vbs` が中継し、
@@ -175,8 +175,8 @@ PyInstaller はこのプログラムが絶対に使わないライブラリま�
 **「コンテキストメニューに登録」** からも登録できます。
 
 > 登録は現在のユーザーのレジストリ（`HKCU\Software\Classes`）に書き込むため、
-> **管理者権限は不要**です。アンインストールは設定画面の「コンテキストメニューから削除」を
-> 実行してから `RenameTime` フォルダ全体を削除してください。
+> **管理者権限は不要**です。アンインストールは `uninstall.bat` をダブルクリック（`RenameTime.exe --unregister` と同じ）
+> するか、設定画面の「コンテキストメニューから削除」を実行してから `RenameTime` フォルダ全体を削除してください。
 > フォルダを移動した場合は再登録が必要です（レジストリには `relay.vbs` の絶対パスが入ります）。
 
 ## 2. 設定項目
@@ -252,6 +252,7 @@ PyInstaller はこのプログラムが絶対に使わないライブラリま�
 ```bat
 RenameTime.exe                  設定ウィンドウを開く
 install.bat                     コンテキストメニューに登録（RenameTime.exe --register と同じ）
+uninstall.bat                   コンテキストメニューから削除（RenameTime.exe --unregister と同じ）
 RenameTime.exe --register       コンテキストメニューに登録
 RenameTime.exe --unregister     コンテキストメニューから削除
 RenameTime.exe --status         登録状態を表示
@@ -315,7 +316,8 @@ A: 内部で `\\?\` の長パス API を呼び出しているため、そのま�
 | `i18n.py` | 多言語の文言テーブル（129 項目 × 4 言語） |
 | `relay.vbs` | コンテキストメニューの中継スクリプト（exe と同じフォルダに配置。項目ごとは軽い呼び出しだけ、メインプロセスは 1 つ） |
 | `install.bat` | コンテキストメニュー登録をワンクリックで実行（zip に同梱） |
-| `RenameTime/` | ビルド済みのプログラムフォルダ（[Releases](../../releases)）：`RenameTime.exe` + `_internal` + `relay.vbs` + `install.bat` |
+| `uninstall.bat` | コンテキストメニュー削除をワンクリックで実行（zip に同梱） |
+| `RenameTime/` | ビルド済みのプログラムフォルダ（[Releases](../../releases)）：`RenameTime.exe` + `_internal` + `relay.vbs` + `install.bat` + `uninstall.bat` |
 | `test_i18n.py` | 多言語モジュールの自己テスト（キー整合性・プレースホルダ・フォールバック、19 項目） |
 | `test_engine.py` | リネームエンジンの自己テスト（26 項目） |
 | `test_queue.py` | バッチキューの回帰テスト（壊れた行の許容・同時追記・残留ロックの復旧、18 項目） |
@@ -344,11 +346,11 @@ python -m PyInstaller --onedir --windowed --name RenameTime --icon app_icon.ico 
     --exclude-module hashlib --exclude-module _hashlib --exclude-module _ssl ^
     --exclude-module ssl --exclude-module wx.html --exclude-module email ^
     --exclude-module tarfile rename_time.py
-copy relay.vbs install.bat build\dist\RenameTime\
+copy relay.vbs install.bat uninstall.bat build\dist\RenameTime\
 ```
 
 > リポジトリの `RenameTime.spec`（onedir 設定）でもビルドできます。その場合は出力フォルダへ
-> `relay.vbs` と `install.bat` をコピーしてください。`gettext` は絶対に除外しないでください
+> `relay.vbs`、`install.bat`、`uninstall.bat` をコピーしてください。`gettext` は絶対に除外しないでください
 > （Python 3.13 の argparse が読み込み、除外すると起動直後にクラッシュします）。
 > `i18n.py` は依存関係として PyInstaller が自動的に取り込みます。
 
