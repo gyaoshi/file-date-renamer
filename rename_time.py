@@ -50,7 +50,7 @@ import time
 import i18n
 
 APP_NAME = "RenameTime"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
 VERB_KEY_NAME = "RenameTime"            # 注册表 verb 键名（保持 ASCII）
 MAX_HISTORY = 50
 
@@ -149,6 +149,7 @@ def history_path():
 
 BATCH_QUEUE = "batch_queue.txt"
 BATCH_LOCK = "batch.lock"
+BATCH_QUEUE_LOCK = "batch_queue.lock"
 
 
 def _queue_path():
@@ -159,30 +160,105 @@ def _lock_path():
     return os.path.join(app_dir(), BATCH_LOCK)
 
 
+def _queue_lock_path():
+    return os.path.join(app_dir(), BATCH_QUEUE_LOCK)
+
+
+def _acquire_queue_lock(timeout=5.0):
+    """串行化队列文件的「追加」与「取走」。
+
+    队列被几十个进程同时写：资源管理器多选时每个文件各启一个进程，都执行
+    queue_paths()。Windows 上文本模式追加（O_APPEND）实际是「定位到末尾再写」，
+    不是原子操作，两个进程会定位到同一位置互相覆盖——轻则丢行，重则把某个
+    多字节汉字从中间截断，留下非法 UTF-8，导致后续所有进程读队列时解码崩溃。
+    """
+    lp = _queue_lock_path()
+    deadline = time.time() + timeout
+    while True:
+        try:
+            fd = os.open(lp, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            try:
+                os.write(fd, ("%d %s" % (os.getpid(), time.time())).encode("ascii"))
+            finally:
+                os.close(fd)
+            return True
+        except FileExistsError:
+            holder = _read_lock_pid(lp)
+            if holder > 0 and not _pid_alive(holder):
+                try:                        # 持有者已退出，残留锁立刻清掉重试
+                    os.remove(lp)
+                except OSError:
+                    pass
+                continue
+            if time.time() >= deadline:
+                try:                        # 兜底：持有者卡死时按文件年龄判定陈旧锁
+                    if time.time() - os.path.getmtime(lp) > 3:
+                        os.remove(lp)
+                        continue
+                except OSError:
+                    pass
+                return False
+            time.sleep(0.01)
+        except OSError:
+            return False
+
+
+def _release_queue_lock():
+    try:
+        os.remove(_queue_lock_path())
+    except OSError:
+        pass
+
+
+def _decode_queue(raw):
+    """把队列原始字节解析成路径列表。
+
+    进程被强杀或并发写入可能留下半截行（多字节汉字被从中间截断）。
+    不能因为一行坏数据让整批失败：坏行直接丢弃，其余路径照常处理。
+    """
+    out = []
+    for ln in raw.splitlines():
+        ln = ln.strip()
+        if not ln:
+            continue
+        try:
+            s = ln.decode("utf-8").strip()
+        except UnicodeDecodeError:
+            continue
+        if s:
+            out.append(s)
+    return out
+
+
 def queue_paths(paths):
     """把本次收到的路径写入批次队列（供主控进程汇总）。"""
     p = _queue_path()
     for _ in range(30):
+        if not _acquire_queue_lock():
+            time.sleep(0.05)
+            continue
         try:
             try:                                # 清理上次异常退出残留的陈旧队列
                 if time.time() - os.path.getmtime(p) > 30:
                     os.remove(p)
             except OSError:
                 pass
-            with open(p, "a", encoding="utf-8") as f:
-                for x in paths:
-                    f.write(x + "\n")
+            data = "".join(x + "\n" for x in paths).encode("utf-8")
+            with open(p, "ab") as f:
+                f.write(data)
                 f.flush()
             return True
         except OSError:
             time.sleep(0.05)
+        finally:
+            _release_queue_lock()
     return False
 
 
 def read_queue():
     try:
-        with open(_queue_path(), "r", encoding="utf-8") as f:
-            return [ln.strip() for ln in f if ln.strip()]
+        with open(_queue_path(), "rb") as f:
+            return _decode_queue(f.read())
     except OSError:
         return []
 
@@ -196,13 +272,17 @@ def take_queue():
     要么写进新建的队列文件（留下一轮继续处理），不会丢失。
     """
     mine = _queue_path() + ".%d" % os.getpid()
+    if not _acquire_queue_lock():
+        return []                            # 拿不到队列锁就这一轮先不取，交给外层重试
     try:
         os.replace(_queue_path(), mine)      # 同一目录内 rename 是原子的
     except OSError:
         return []
+    finally:
+        _release_queue_lock()
     try:
-        with open(mine, "r", encoding="utf-8") as f:
-            return [ln.strip() for ln in f if ln.strip()]
+        with open(mine, "rb") as f:
+            return _decode_queue(f.read())
     except OSError:
         return []
     finally:

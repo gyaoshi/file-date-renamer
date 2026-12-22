@@ -21,6 +21,26 @@ After downloading, launch it once and click "Register to context menu".
 | **Recommended** | `RenameTime-fast.zip` | 12 MB | **~1.6 s** | Unpacks to a folder containing `RenameTime.exe` plus an `_internal` directory. **Keep the whole folder together** — copying only the exe will not work |
 | Portable | `RenameTime.exe` | 12 MB | ~2 s | Single file, works anywhere, but re-extracts its runtime on every launch |
 
+## v1.3.1 fix — UnicodeDecodeError after multi-select rename
+
+**Symptom**: after right-clicking a few dozen files at once, every later right-click showed
+`UnicodeDecodeError: 'utf-8' codec can't decode byte 0x9a in position 419` and the app was unusable.
+
+**Cause**: with a multi-selection, Explorer starts one process per file, and about 40 processes
+appended their paths to the same queue file `batch_queue.txt` at once. On Windows, text-mode
+append is really "seek to end, then write" and is not atomic, so two processes overwrite each
+other — cutting a Chinese character in half and leaving invalid UTF-8. The old reader decoded the
+whole file strictly, so one bad line crashed the batch; since the crash happened before stale
+queue cleanup, the corrupted queue stayed in `%APPDATA%\RenameTime\` and every later run failed
+at the same line.
+
+**Fix**:
+1. Added a dedicated mutex `batch_queue.lock` around queue append/take (auto-cleared if the
+   holder dies), so concurrent writes can no longer overwrite each other;
+2. Queue reading is now line-by-line tolerant: bad lines are dropped, valid paths still processed;
+3. Added `test_queue.py` (18 assertions: bad-line tolerance, 25 processes × 3 rounds, stale-lock
+   recovery, stale-queue cleanup).
+
 ## What's new in v1.3 — 15 MB down to 12 MB
 
 PyInstaller bundles libraries this program never uses. After verifying each is unreferenced in the source, they are now excluded:
