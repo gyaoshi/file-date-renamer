@@ -14,12 +14,44 @@ Files and folders can be mixed, and a multi-selection is handled as a single bat
 ## Download
 
 Grab it from **[Releases](../../releases)** (Windows 10/11, no Python needed).
-After downloading, launch it once and click "Register to context menu".
+Unzip `RenameTime.zip`, then double-click `install.bat` once (or run `RenameTime.exe --register`)
+to register the context menu.
 
-| Build | File | Size | Speed (1 file) | Notes |
-|---|---|---|---|---|
-| **Recommended** | `RenameTime-fast.zip` | 12 MB | **~1.6 s** | Unpacks to a folder containing `RenameTime.exe` plus an `_internal` directory. **Keep the whole folder together** — copying only the exe will not work |
-| Portable | `RenameTime.exe` | 12 MB | ~2 s | Single file, works anywhere, but re-extracts its runtime on every launch |
+| File | Size | Notes |
+|---|---|---|
+| `RenameTime.zip` | 12.8 MB | **The only package.** Unpacks to a `RenameTime` folder (`RenameTime.exe`, `_internal`, `relay.vbs`, `install.bat`). **Keep the whole folder together** — copying only the exe will not work |
+
+> There is only one form of the program: unzip and run, no installer, loaded directly from the
+> folder (no self-extraction on launch). Multi-selection is relayed by `relay.vbs` so the main
+> app always runs as a single process.
+
+## What's new in v1.4 — no unpacking, and no process per file
+
+Both root causes of the slowness are gone:
+
+| Problem | Before | v1.4 |
+|---|---|---|
+| Single-file exe unpacks 31 MB on every launch | ~1.9 s startup | Loads directly: ~0.4 s |
+| N selected files → N full program processes | 20 files in 16.4 s | **One main process**: 20 files in 3.4 s |
+
+**How**: the context menu is registered to a tiny relay script `relay.vbs` (~50 ms — it just
+writes its path into `%APPDATA%\RenameTime\queue\` and wakes the main app). Explorer still calls
+it once per selected item, but those are instant scripts; the real `RenameTime.exe --drain`
+runs as a single process, waits for the queue to settle, then processes every path in one go.
+The existing queue locks and fault tolerance remain as a safety net.
+
+Measured with the real context-menu verb (ShellExecuteW), zero missed files:
+
+| Selected files | v1.3 | v1.4 |
+|---|---|---|
+| 1 | 2.8 s | **1.4 s** |
+| 5 | 5.3 s | **1.3 s** |
+| 20 | 16.4 s | **3.4 s** |
+| 40 | ~30 s | **6.6 s** |
+
+> Renaming itself is still 1 ms per file; the rest is process startup and waiting for the
+> relays to deliver their paths. New `test_relay.py` (17 assertions) verifies "12 files at
+> once → only one main process"; all 143 test assertions pass.
 
 ## v1.3.1 fix — UnicodeDecodeError after multi-select rename
 
@@ -135,12 +167,17 @@ arguments it received on every invocation.
 
 ## 1. Installation (30 seconds)
 
-1. Double-click `RenameTime.exe`;
-2. Open the **Context menu** tab and click **Register to context menu**;
+1. Unzip `RenameTime.zip` to any fixed location (e.g. `D:\Tools\RenameTime\`);
+2. Double-click `install.bat` in the folder (same as running `RenameTime.exe --register`);
 3. Done. The entry now appears when you right-click a file or folder.
 
+You can also double-click `RenameTime.exe`, open the **Context menu** tab and click
+**Register to context menu**.
+
 > Registration writes to the per-user registry (`HKCU\Software\Classes`) — **no administrator
-> rights needed**. To uninstall, click "Remove from context menu" and delete the program files.
+> rights needed**. To uninstall, click "Remove from context menu" in the settings and delete the
+> whole `RenameTime` folder. Re-register after moving the folder (the registry stores the
+> absolute path of `relay.vbs`).
 
 ## 2. Options
 
@@ -218,11 +255,14 @@ Useful strftime codes: `%Y` year (4 digits), `%y` year (2 digits), `%m` month, `
 
 ```bat
 RenameTime.exe                  open the settings window
-RenameTime.exe --run FILE...    run with the current settings (used by the context menu)
+install.bat                     register the context menu (same as RenameTime.exe --register)
 RenameTime.exe --register       register the context menu
 RenameTime.exe --unregister     remove the context menu
 RenameTime.exe --status         show the registration status
 RenameTime.exe --undo           undo the most recent batch
+rem internal:
+RenameTime.exe --run FILE...    run one batch directly (CLI / drag-and-drop testing)
+RenameTime.exe --drain          collect the relay.vbs queue and run (what the context menu uses)
 ```
 
 Dropping files/folders onto `RenameTime.exe` opens the preview window.
@@ -241,14 +281,15 @@ A: Launch the exe → "Context menu" → "Check registration status". If you mov
 register again. Every invocation is logged to `%APPDATA%\RenameTime\launch.log`, which shows
 exactly what the system passed in and where it stopped — send that file if you need help.
 
-**Q: If I select many files, will I get many windows?**
-A: No. Explorer's mechanism for legacy (static registry) context menu entries is to **start
-one process per selected file**, and the command line can only pass `%1`. This program uses a
-"queue + leader process" design to merge those processes into **one batch**: the first process
-becomes the leader, waits about one second for the others to hand over their paths, runs
-everything at once and shows a single result window while the rest exit silently. The side
-effect is that a process is started per file, so **selecting dozens of files takes a few
-seconds** (the exe has to unpack and start each time). That is normal.
+**Q: If I select many files, will I get many windows? How can it be faster?**
+A: No. Explorer's mechanism for legacy (static registry) context menu entries is to **call the
+command once per selected item**, and the command line can only use `%1` — there is no static
+menu syntax that passes the whole selection at once. So the command is registered to a tiny relay
+script `relay.vbs`: each file only starts that ~50 ms script (writes one path file and exits),
+while the real worker `RenameTime.exe --drain` starts **only once**, waits for all paths to
+arrive and processes them in a single process, showing one result window.
+Time therefore grows slowly with the selection (1 file ~1.4 s, 20 files ~3.4 s, 40 files ~6.6 s),
+and renaming itself takes about 1 ms per file.
 
 **Q: Why is the menu entry at the very top?**
 A: To avoid confusion with the built-in "Open" entry (clicking that by mistake would open the
@@ -275,12 +316,17 @@ A: The program calls the `\\?\` long-path API internally, so those work fine.
 |---|---|
 | `rename_time.py` | Full source (Python + wxPython) |
 | `i18n.py` | i18n string tables (129 entries × 4 languages) |
-| `RenameTime.exe` | Prebuilt program (see [Releases](../../releases)) |
+| `relay.vbs` | Context-menu relay script (shipped next to the exe; per-item lightweight script, one main process) |
+| `install.bat` | One-click context-menu registration (included in the zip) |
+| `RenameTime/` | Prebuilt program folder (see [Releases](../../releases)): `RenameTime.exe` + `_internal` + `relay.vbs` + `install.bat` |
 | `test_i18n.py` | i18n module self-test (key alignment, placeholders, fallback — 19 assertions) |
 | `test_engine.py` | Rename engine self-test (26 assertions) |
+| `test_queue.py` | Batch queue regression test (bad-line tolerance, concurrent append, stale lock recovery — 18 assertions) |
+| `test_relay.py` | relay.vbs + `--drain` end-to-end test (12 files at once → one main process, etc. — 17 assertions) |
 | `cli_smoke_test.py` | End-to-end exe command-line test (9 assertions) |
 | `shellexec_probe.py` | Real context-menu invocation check via ShellExecuteW + multi-process merging (7 assertions) |
 | `gui_smoke_test.py` | GUI smoke test (four languages, live language switch, undo page — 39 assertions) |
+| `exe_gui_test.py` | Built exe four-language window check (8 assertions) |
 | `make_icon.py` | Icon generator |
 | `app_icon.ico` | Program icon |
 
@@ -292,22 +338,32 @@ python rename_time.py            :: settings window
 python rename_time.py --register :: register the context menu (points to pythonw + script)
 ```
 
-Building the exe yourself (`pip install pyinstaller`):
+Building the exe yourself (`pip install pyinstaller`, produces the ready-to-run `RenameTime` folder):
 
 ```bat
 python make_icon.py
-python -m PyInstaller --onefile --windowed --name RenameTime --icon app_icon.ico rename_time.py
+python -m PyInstaller --onedir --windowed --name RenameTime --icon app_icon.ico ^
+    --distpath build\dist --workpath build\onedir --specpath build ^
+    --exclude-module hashlib --exclude-module _hashlib --exclude-module _ssl ^
+    --exclude-module ssl --exclude-module wx.html --exclude-module email ^
+    --exclude-module tarfile rename_time.py
+copy relay.vbs install.bat build\dist\RenameTime\
 ```
 
-> `i18n.py` is picked up automatically by PyInstaller as a dependency.
+> You can also build with `RenameTime.spec` (onedir config), then copy `relay.vbs` and
+> `install.bat` into the output folder. Never exclude `gettext` (argparse imports it on
+> Python 3.13; the app crashes on launch without it). `i18n.py` is picked up automatically by
+> PyInstaller as a dependency.
 
 Running all tests:
 
 ```bat
 python test_i18n.py
 python test_engine.py
+python test_queue.py
 python gui_smoke_test.py     :: requires wxPython
 python cli_smoke_test.py     :: requires the built exe
+python test_relay.py         :: requires the built exe + relay.vbs
 python shellexec_probe.py    :: requires the context menu to be registered
 ```
 

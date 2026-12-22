@@ -9,7 +9,9 @@ __pycache__/
 
 # 主程序：以 Release 附件形式分发，不进版本库
 RenameTime.exe
-RenameTime-fast.zip
+RenameTime.zip
+# 本地部署的编译产物文件夹（由 RenameTime.zip 解压得到）
+RenameTime/
 
 # 测试临时目录
 test_sandbox/

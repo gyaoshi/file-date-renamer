@@ -1,7 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 #
-# onedir 打包配置（产出 RenameTime-fast.zip，启动比 onefile 快约 1.5 秒）
-# onefile 版请用 README 中记录的等价命令行参数重新生成。
+# 唯一打包配置（onedir 文件夹版，产出 RenameTime.zip，直接加载无需自解压）
 #
 # excludes 每项都经源码核实为「零引用」：
 #   hashlib/_hashlib -> 连带 libcrypto-3-x64.dll (7.6MB)，本程序不联网

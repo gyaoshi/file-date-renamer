@@ -15,16 +15,44 @@
 
 **[Releases](../../releases)** からダウンロードしてください
 （Windows 10/11 用。Python のインストールは不要）。
-初回は一度起動して「コンテキストメニューに登録」をクリックしてください。
+`RenameTime.zip` を解凍し、`install.bat` を一度ダブルクリック（または `RenameTime.exe --register`）すれば登録完了です。
 
-| ビルド | ファイル | サイズ | 速度（1 ファイル） | 備考 |
-|---|---|---|---|---|
-| **推奨** | `RenameTime-fast.zip` | 12 MB | **約 1.6 秒** | 解凍すると `RenameTime.exe` と `_internal` フォルダに展開されます。**フォルダごと移動してください**（exe 単体では動作しません） |
-| ポータブル | `RenameTime.exe` | 12 MB | 約 2 秒 | 単一ファイル。どこでも使えるが、起動のたびに自身を解凍するため少し遅い |
+| ファイル | サイズ | 備考 |
+|---|---|---|
+| `RenameTime.zip` | 12.8 MB | **唯一の配布パッケージ**。解凍すると `RenameTime` フォルダ（`RenameTime.exe`、`_internal`、`relay.vbs`、`install.bat`）になります。**フォルダごと使ってください**（exe 単体では動作しません） |
 
-> v1.2 以降は zip 版を推奨します。単一ファイル版は起動のたびに依存関係を
-> 一時フォルダへ展開するため約 1.5 秒余分にかかります。フォルダ版はそのまま
-> 読み込むため起動が大幅に速くなります。機能自体は両者とも同じです。
+> 配布形態はこの 1 つだけです。解凍してそのまま使え、インストール不要で、フォルダから直接
+> 読み込みます（起動時の自己解凍はありません）。複数選択時は `relay.vbs` が中継し、
+> メインプロセスは常に 1 つだけです。
+
+## v1.4 の新機能：解凍なし、ファイルごとのプロセス起動もなし
+
+遅さの原因だった 2 点を両方解消しました：
+
+| 問題 | 旧版 | v1.4 |
+|---|---|---|
+| 単一ファイル exe が起動のたびに 31 MB を自己解凍 | 起動 約 1.9 秒 | 直接読み込み 約 0.4 秒 |
+| N 個選択 → N 個の完全なプログラムプロセス | 20 個で 16.4 秒 | **メインプロセス 1 個だけ**：20 個で 3.4 秒 |
+
+**仕組み**：コンテキストメニューは極めて軽い中継スクリプト `relay.vbs`（約 50 ミリ秒。パスを
+`%APPDATA%\RenameTime\queue\` に書いてメインプロセスを起こすだけ）に登録します。
+エクスプローラーは引き続き選択項目ごとに 1 回呼び出しますが、それは瞬時に終わる小さな
+スクリプトです。実際の処理を行う `RenameTime.exe --drain` は常に 1 プロセスだけで、
+キューが落ち着くのを待って全パスをまとめて処理します。既存のキューロックと
+エラー許容ロジックは安全網として残しています。
+
+実測（実際のコンテキストメニュー動詞 ShellExecuteW、取りこぼしゼロ）：
+
+| 選択ファイル数 | v1.3 | v1.4 |
+|---|---|---|
+| 1 | 2.8 秒 | **1.4 秒** |
+| 5 | 5.3 秒 | **1.3 秒** |
+| 20 | 16.4 秒 | **3.4 秒** |
+| 40 | 約 30 秒 | **6.6 秒** |
+
+> リネーム自体は 1 ファイル 1 ミリ秒のままです。残りはプロセス起動と、中継スクリプトが
+> パスを書き終えるのを待つ時間です。新規 `test_relay.py`（17 項目）で「12 ファイル同時 →
+> メインプロセスは 1 個だけ」を検証し、全テスト 143 項目が通過しています。
 
 ## v1.3.1 修正：複数選択の後に UnicodeDecodeError
 
@@ -122,7 +150,7 @@ PyInstaller はこのプログラムが絶対に使わないライブラリま�
 
 ### HTML ファイル：コンテキストメニューの挙動が異常で、現時点では使用不可
 
-`.html` ファイルにコンテキストメニューを使うと、ブラウザーの「تقتحمこのファイルを開きますか？」
+`.html` ファイルにコンテキストメニューを使うと、ブラウザーの「このファイルを開きますか？」
 というセキュリティ確認ダイアログが表示され、**ファイル名が変更されません**。
 
 | 項目 | 内容 |
@@ -139,13 +167,17 @@ PyInstaller はこのプログラムが絶対に使わないライブラリま�
 
 ## 1. インストール（30 秒）
 
-1. `RenameTime.exe` をダブルクリック；
-2. **「コンテキストメニュー」** タブで **「コンテキストメニューに登録」** をクリック；
+1. `RenameTime.zip` を任意の固定場所へ解凍（例：`D:\Tools\RenameTime\`）；
+2. フォルダ内の `install.bat` をダブルクリック（`RenameTime.exe --register` と同じ）；
 3. 完了。エクスプローラーでファイル／フォルダを右クリックするとメニュー項目が表示されます。
 
+`RenameTime.exe` をダブルクリックして **「コンテキストメニュー」** タブの
+**「コンテキストメニューに登録」** からも登録できます。
+
 > 登録は現在のユーザーのレジストリ（`HKCU\Software\Classes`）に書き込むため、
-> **管理者権限は不要**です。アンインストールは「コンテキストメニューから削除」をクリックしてから
-> プログラムファイルを削除してください。
+> **管理者権限は不要**です。アンインストールは設定画面の「コンテキストメニューから削除」を
+> 実行してから `RenameTime` フォルダ全体を削除してください。
+> フォルダを移動した場合は再登録が必要です（レジストリには `relay.vbs` の絶対パスが入ります）。
 
 ## 2. 設定項目
 
@@ -219,11 +251,14 @@ PyInstaller はこのプログラムが絶対に使わないライブラリま�
 
 ```bat
 RenameTime.exe                  設定ウィンドウを開く
-RenameTime.exe --run ファイル...  現在の設定で実行（コンテキストメニューから呼ばれる）
+install.bat                     コンテキストメニューに登録（RenameTime.exe --register と同じ）
 RenameTime.exe --register       コンテキストメニューに登録
 RenameTime.exe --unregister     コンテキストメニューから削除
 RenameTime.exe --status         登録状態を表示
 RenameTime.exe --undo           直前のバッチを元に戻す
+rem 内部用：
+RenameTime.exe --run ファイル...  1 バッチを直接実行（CLI・ドラッグ＆ドロップ検証用）
+RenameTime.exe --drain          relay.vbs のキューを回収して実行（コンテキストメニューの実際の入口）
 ```
 
 ファイル／フォルダを `RenameTime.exe` にドロップするとプレビューウィンドウが開きます。
@@ -242,14 +277,15 @@ A: exe を起動 →「コンテキストメニュー」→「登録状態を確
 場合は再登録が必要です。起動のたびに `%APPDATA%\RenameTime\launch.log` に記録しているので、
 システムが何を渡してどこで止まったかを確認できます。
 
-**Q: 多数選択するとウィンドウが何度も開く&I。**
-A: いいえ。エクスプローラーのレガシー（静的レジストリ）コンテキストメニューの仕組みは、
-**選択されたファイルごとに 1 プロセスずつ起動する** もので、コマンドラインも `%1` しか
-渡せません。本プログラムは「キュー + リーダープロセス」方式でこれらのプロセスを
-**1 バッチ**に統合しています。最初のプロセスがリーダーとなり、約 1 秒間他のプロセスからの
-パスを受け取り、まとめて実行して結果ウィンドウを 1 回だけ表示し、残りは静かに終了します。
-副作用としてファイルごとにプロセスが起動するため、**数十個選択すると数秒かかります**
-（exe の展開と起動のオーバーヘッドによるもので、正常な挙動です）。
+**Q: 多数選択するとウィンドウが何度も開きますか。もっと速くできませんか。**
+A: 開きません。エクスプローラーのレガシー（静的レジストリ）コンテキストメニューは
+**選択項目ごとに 1 回コマンドを呼び出す**仕組みで、コマンドラインには `%1` しか書けません
+（選択全体を一度に渡す静的メニューの書き方は存在しません）。そこでコマンドは軽量な中継スクリプト
+`relay.vbs` に登録しています。ファイルごとに起動するのは約 50 ミリ秒で終わる小さなスクリプトだけで、
+実際に処理する `RenameTime.exe --drain` は**常に 1 プロセス**だけが起動し、全パスが揃ってから
+一括処理して結果ウィンドウを 1 回だけ表示します。
+所要時間はファイル数に対して緩やかにしか増えません（1 個 約 1.4 秒、20 個 約 3.4 秒、40 個 約 6.6 秒）。
+リネーム自体は 1 ファイル約 1 ミリ秒です。
 
 **Q: なぜメニュー項目が一番上にあるのですか。**
 A: 標準の「開く」項目との取り違えを防ぐためです（誤ってクリックすると既定のプログラムで
@@ -277,12 +313,17 @@ A: 内部で `\\?\` の長パス API を呼び出しているため、そのま�
 |---|---|
 | `rename_time.py` | すべてのソースコード（Python + wxPython） |
 | `i18n.py` | 多言語の文言テーブル（129 項目 × 4 言語） |
-| `RenameTime.exe` | ビルド済みのプログラム（[Releases](../../releases)） |
+| `relay.vbs` | コンテキストメニューの中継スクリプト（exe と同じフォルダに配置。項目ごとは軽い呼び出しだけ、メインプロセスは 1 つ） |
+| `install.bat` | コンテキストメニュー登録をワンクリックで実行（zip に同梱） |
+| `RenameTime/` | ビルド済みのプログラムフォルダ（[Releases](../../releases)）：`RenameTime.exe` + `_internal` + `relay.vbs` + `install.bat` |
 | `test_i18n.py` | 多言語モジュールの自己テスト（キー整合性・プレースホルダ・フォールバック、19 項目） |
 | `test_engine.py` | リネームエンジンの自己テスト（26 項目） |
+| `test_queue.py` | バッチキューの回帰テスト（壊れた行の許容・同時追記・残留ロックの復旧、18 項目） |
+| `test_relay.py` | relay.vbs + `--drain` の端末間テスト（12 ファイル同時 → メインプロセスは 1 つだけ、など 17 項目） |
 | `cli_smoke_test.py` | exe のコマンドライン動作確認（9 項目） |
 | `shellexec_probe.py` | ShellExecuteW によるコンテキストメニューの実呼び出し検証＋マルチプロセス集約（7 項目） |
 | `gui_smoke_test.py` | GUI スモークテスト（4 言語・言語切替・元に戻すタブ、39 項目） |
+| `exe_gui_test.py` | ビルド済み exe の 4 言語ウィンドウ確認（8 項目） |
 | `make_icon.py` | アイコン生成スクリプト |
 | `app_icon.ico` | プログラムのアイコン |
 
@@ -294,13 +335,21 @@ python rename_time.py            :: 設定ウィンドウ
 python rename_time.py --register :: コンテキストメニューに登録（pythonw + スクリプトを参照）
 ```
 
-exe を自分でビルドする場合（`pip install pyinstaller`）：
+exe を自分でビルドする場合（`pip install pyinstaller`、そのまま使える `RenameTime` フォルダを生成）：
 
 ```bat
 python make_icon.py
-python -m PyInstaller --onefile --windowed --name RenameTime --icon app_icon.ico rename_time.py
+python -m PyInstaller --onedir --windowed --name RenameTime --icon app_icon.ico ^
+    --distpath build\dist --workpath build\onedir --specpath build ^
+    --exclude-module hashlib --exclude-module _hashlib --exclude-module _ssl ^
+    --exclude-module ssl --exclude-module wx.html --exclude-module email ^
+    --exclude-module tarfile rename_time.py
+copy relay.vbs install.bat build\dist\RenameTime\
 ```
 
+> リポジトリの `RenameTime.spec`（onedir 設定）でもビルドできます。その場合は出力フォルダへ
+> `relay.vbs` と `install.bat` をコピーしてください。`gettext` は絶対に除外しないでください
+> （Python 3.13 の argparse が読み込み、除外すると起動直後にクラッシュします）。
 > `i18n.py` は依存関係として PyInstaller が自動的に取り込みます。
 
 すべてのテストの実行：
@@ -308,8 +357,10 @@ python -m PyInstaller --onefile --windowed --name RenameTime --icon app_icon.ico
 ```bat
 python test_i18n.py
 python test_engine.py
+python test_queue.py
 python gui_smoke_test.py     :: wxPython が必要です
-python cli_smoke_test.py     :: exe のビルドが必要です
+python cli_smoke_test.py     :: ビルド済み exe が必要です
+python test_relay.py         :: ビルド済み exe + relay.vbs が必要です
 python shellexec_probe.py    :: コンテキストメニューへの登録が必要です
 ```
 

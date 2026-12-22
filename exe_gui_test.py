@@ -16,7 +16,9 @@ import time
 from ctypes import wintypes
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-EXE = os.path.join(HERE, "RenameTime.exe")
+EXE = os.path.join(HERE, "RenameTime", "RenameTime.exe")
+if not os.path.exists(EXE):
+    EXE = os.path.join(HERE, "RenameTime.exe")
 BASE = os.path.join(HERE, "exe_gui_test")
 
 PASS = []

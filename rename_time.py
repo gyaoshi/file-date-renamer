@@ -50,7 +50,7 @@ import time
 import i18n
 
 APP_NAME = "RenameTime"
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.4.0"
 VERB_KEY_NAME = "RenameTime"            # 注册表 verb 键名（保持 ASCII）
 MAX_HISTORY = 50
 
@@ -290,6 +290,95 @@ def take_queue():
             os.remove(mine)
         except OSError:
             pass
+
+
+RELAY_QUEUE_DIR = "queue"
+RELAY_LOCK = "relay.lock"
+
+
+def _relay_queue_dir():
+    return os.path.join(app_dir(), RELAY_QUEUE_DIR)
+
+
+def _relay_lock_path():
+    return os.path.join(app_dir(), RELAY_LOCK)
+
+
+def _release_relay_lock():
+    try:
+        os.remove(_relay_lock_path())
+    except OSError:
+        pass
+
+
+def _read_relay_file(p):
+    """relay.vbs 投递的单个路径文件（UTF-16 文本）。读不出就返回 None。"""
+    try:
+        with open(p, "rb") as f:
+            raw = f.read()
+    except OSError:
+        return None
+    for enc in ("utf-16", "utf-8"):
+        try:
+            s = raw.decode(enc).strip()
+            if s:
+                return s
+            return None
+        except UnicodeDecodeError:
+            continue
+    return None
+
+
+def relay_pending():
+    try:
+        return os.listdir(_relay_queue_dir())
+    except OSError:
+        return []
+
+
+def drain_relay_queue(quiet=0.45, cap=8.0, empty_wait=0.25):
+    """收集 relay.vbs 投递的全部路径（等队列不再增长后再一次性取走）。
+
+    资源管理器多选时每个文件各启动一个 relay.vbs（约 50ms 的小脚本），
+    它们各自往 queue/ 写一个独立文件后退出；这里等新文件不再出现达
+    quiet 秒，说明所有 relay 都已投递完毕，然后全部读出并删除。
+    """
+    qdir = _relay_queue_dir()
+    t0 = last_change = time.time()
+    last_n = -1
+    while True:
+        try:
+            n = sum(1 for x in os.listdir(qdir)
+                    if os.path.isfile(os.path.join(qdir, x)))
+        except OSError:
+            n = 0
+        now = time.time()
+        if n != last_n:
+            last_n, last_change = n, now
+        if n > 0 and now - last_change >= quiet:
+            break
+        if n == 0 and now - t0 >= empty_wait:
+            break
+        if now - t0 >= cap:
+            break
+        time.sleep(0.03)
+    paths = []
+    try:
+        names = sorted(os.listdir(qdir))
+    except OSError:
+        names = []
+    for name in names:
+        p = os.path.join(qdir, name)
+        if not os.path.isfile(p):
+            continue
+        s = _read_relay_file(p)
+        if s:
+            paths.append(s)
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+    return normalize_paths(paths)
 
 
 def _pid_alive(pid):
@@ -1020,12 +1109,27 @@ def _reg_delete_tree(root, path):
         pass
 
 
+def relay_script():
+    """与当前 exe 同目录的 relay.vbs（没有则返回 None）。"""
+    if not getattr(sys, "frozen", False):
+        return None
+    p = os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "relay.vbs")
+    return p if os.path.exists(p) else None
+
+
 def launcher_commands():
     """根据当前运行形态返回 (文件/文件夹菜单命令, 空白处菜单命令)。
 
     注意：传统静态 verb 只认 %1（第一个参数）；%* 不是有效占位符（会被展开成空串）。
-    多选时资源管理器为每个选中项各启动一次进程，程序内部用队列聚合（见 queue_paths）。
+    多选时资源管理器为每个选中项各启动一次命令，所以默认注册到 relay.vbs：
+    每个文件只起一个极轻的转发脚本（把路径写进 queue/），真正干活的
+    RenameTime.exe --drain 全程只有一个进程（见 drain_relay_queue）。
+    没有 relay.vbs 时退回旧方式（每个文件各起一个主程序 + 队列聚合）。
     """
+    relay = relay_script()
+    if relay:
+        return ('wscript.exe //nologo //B "%s" "%%1"' % relay,
+                'wscript.exe //nologo //B "%s" "%%V"' % relay)
     if getattr(sys, "frozen", False):
         exe = os.path.abspath(sys.executable)
         return ('"%s" --run "%%1"' % exe, '"%s" --run "%%V"' % exe)
@@ -2053,6 +2157,47 @@ def notify_no_paths():
         pass
 
 
+def _process_paths(paths):
+    """对收齐的一批路径执行（直接执行或预览窗口），返回进程退出码。"""
+    if not paths:
+        notify_no_paths()
+        return 0
+    if wx is None:
+        # 无 GUI 环境：纯引擎执行
+        cfg = load_config()
+        plans = build_plans(collect_targets(paths, cfg), cfg)
+        stats = execute_plans(plans, cfg)
+        print(i18n.tr("rs.summary", stats["ok"], stats["skip"], stats["error"]))
+        return 0
+    return gui_run(paths)
+
+
+def _drain_main():
+    """--drain：收齐 relay.vbs 投递的全部路径，在同一个进程里处理整批。"""
+    if not try_become_leader():
+        append_launch_log("  --drain：已有主控在运行，本进程退出")
+        return 0
+    rc = 0
+    try:
+        paths = drain_relay_queue()
+        append_launch_log("  --drain：收齐 %d 个路径: %r" % (len(paths), paths))
+        if paths:
+            rc = _process_paths(paths)
+        # 收尾前再等一小段：relay 若在收尾瞬间投递，它看到 relay.lock 还在
+        # 就不会另起进程，必须由本进程把这条路径一并处理掉
+        time.sleep(0.08)
+        extra = drain_relay_queue(quiet=0.2, cap=1.2)
+        if extra:
+            append_launch_log("  --drain：补处理收尾瞬间挤入的 %d 个路径" % len(extra))
+            rc = _process_paths(extra)
+    finally:
+        try:
+            os.remove(_lock_path())
+        except OSError:
+            pass
+    return rc
+
+
 def main(argv=None):
     _setup_console()
     append_launch_log("[%s] 启动 argv=%r" % (
@@ -2062,6 +2207,7 @@ def main(argv=None):
         prog=APP_NAME, description="Windows 右键菜单文件日期重命名工具")
     parser.add_argument("paths", nargs="*", help="要处理的文件/文件夹路径")
     parser.add_argument("--run", action="store_true", help="按设置执行重命名（右键菜单调用）")
+    parser.add_argument("--drain", action="store_true", help="收齐转发队列后执行（右键菜单经 relay.vbs 调用）")
     parser.add_argument("--register", action="store_true", help="注册右键菜单")
     parser.add_argument("--unregister", action="store_true", help="注销右键菜单")
     parser.add_argument("--status", action="store_true", help="查看右键菜单注册状态")
@@ -2094,6 +2240,11 @@ def main(argv=None):
             hist.remove(0)
         print(i18n.tr("undo.done", ok, err))
         return 0
+    if args.drain:
+        try:
+            return _drain_main()
+        finally:
+            _release_relay_lock()       # 主控结束时才放：期间来投递的 relay 不会再起新进程
     if args.run:
         paths = normalize_paths(args.paths)
         append_launch_log("  --run 直接收到 %d 个参数 -> %d 个路径: %r" % (
@@ -2149,26 +2300,10 @@ def main(argv=None):
             paths = normalize_paths(collected)
             append_launch_log("  聚合：本进程为批次主控，收齐 %d 个路径（其中 %d 个是上一批残留）: %r" % (
                 len(paths), max(0, len(paths) - stale_left), paths))
-        if not paths:
-            notify_no_paths()
-            return 0
-        if wx is None:
-            # 无 GUI 环境：纯引擎执行
-            cfg = load_config()
-            plans = build_plans(collect_targets(paths, cfg), cfg)
-            stats = execute_plans(plans, cfg)
-            print(i18n.tr("rs.summary", stats["ok"], stats["skip"], stats["error"]))
-            return 0
-        return gui_run(paths)
+        return _process_paths(paths)
     if args.paths:
         # 拖到 exe 上：走预览窗口
-        if wx is None:
-            cfg = load_config()
-            plans = build_plans(collect_targets(normalize_paths(args.paths), cfg), cfg)
-            stats = execute_plans(plans, cfg)
-            print(i18n.tr("rs.summary", stats["ok"], stats["skip"], stats["error"]))
-            return 0
-        return gui_run(normalize_paths(args.paths))
+        return _process_paths(normalize_paths(args.paths))
 
     # 默认：打开设置界面
     if wx is None:

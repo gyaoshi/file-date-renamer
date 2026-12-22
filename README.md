@@ -13,15 +13,41 @@
 
 ## 下载
 
-前往 **[Releases](../../releases)** 下载（Windows 10/11，无需安装 Python，下载后先点一次「注册到右键菜单」即可使用）。
+前往 **[Releases](../../releases)** 下载（Windows 10/11，无需安装 Python）。
+下载 `RenameTime.zip` 解压后双击 `install.bat`（或 `RenameTime.exe --register`）注册一次右键菜单即可使用。
 
-| 版本 | 文件 | 大小 | 速度（右键 1 个文件） | 说明 |
-|---|---|---|---|---|
-| **推荐** | `RenameTime-fast.zip` | 12 MB | **约 1.6 秒** | 解压后是一个文件夹，含 `RenameTime.exe` 和 `_internal` 目录。**整个文件夹一起用**，不能只拷 exe |
-| 便携 | `RenameTime.exe` | 12 MB | 约 2 秒 | 单文件，拷到哪都能用，但每次启动要解压自身，慢一些 |
+| 文件 | 大小 | 说明 |
+|---|---|---|
+| `RenameTime.zip` | 12.8 MB | **唯一发行包**。解压得到一个 `RenameTime` 文件夹（含 `RenameTime.exe`、`_internal`、`relay.vbs`、`install.bat`），**整个文件夹一起用**，不要只拷 exe |
 
-> v1.2 起推荐用 zip 版：单文件 exe 每次启动都要把依赖解压到临时目录，多花约 1.5 秒；
-> 文件夹版直接加载，起步快一大截。两种版本功能完全相同。
+> 程序只有这一种形态：解压即用，无需安装，直接从文件夹加载（不会每次启动自解压）。
+> 右键多选由 `relay.vbs` 转发，主程序始终只起一个进程。
+
+## v1.4.0 更新：不再解压，也不再每个文件起一个进程
+
+两个拖慢速度的根源都改掉了：
+
+| 问题 | 旧版 | v1.4 |
+|---|---|---|
+| 单文件 exe 每次启动自解压 31 MB | 启动 ~1.9 秒 | 直接加载，启动 ~0.4 秒 |
+| 多选 N 个文件 → N 个完整程序进程 | 20 个文件 16.4 秒 | **只起 1 个主进程**：20 个文件 3.4 秒 |
+
+**做法**：右键菜单注册到极轻的转发脚本 `relay.vbs`（约 50 毫秒，只把路径写进
+`%APPDATA%\RenameTime\queue\` 并负责唤醒主程序）。资源管理器仍会为每个选中项调用一次，
+但这些都是瞬间结束的小脚本；真正干活的 `RenameTime.exe --drain` 全程只有一个进程，
+等队列安静后一次收齐全部路径，统一处理。内部仍保留原有队列锁与容错机制作兜底。
+
+实测（真实右键动词 ShellExecuteW，零漏改）：
+
+| 选中文件数 | v1.3 | v1.4 |
+|---|---|---|
+| 1 | 2.8 秒 | **1.4 秒** |
+| 5 | 5.3 秒 | **1.3 秒** |
+| 20 | 16.4 秒 | **3.4 秒** |
+| 40 | ~30 秒 | **6.6 秒** |
+
+> 重命名本身始终是 1 毫秒；剩下的时间是进程启动与聚合等待（等待几十个转发脚本把路径写齐）。
+> 新增 `test_relay.py`（17 项）验证「12 个文件并发 → 只启动 1 个主进程」，全部测试 143 项通过。
 
 ## v1.3.1 修复：多选右键后报 UnicodeDecodeError
 
@@ -119,12 +145,15 @@
 
 ## 一、安装（30 秒）
 
-1. 双击 `RenameTime.exe` 打开设置界面；
-2. 切到 **「右键菜单」** 标签页，点击 **【注册到右键菜单】**；
-3. 完成。之后在资源管理器里选中文件/文件夹，右键就能看到「添加日期前缀」。
+1. 解压 `RenameTime.zip` 到任意固定位置（例如 `D:\Tools\RenameTime\`）；
+2. 双击文件夹里的 `install.bat`（等价于运行 `RenameTime.exe --register`），完成注册；
+3. 之后在资源管理器里选中文件/文件夹，右键就能看到「添加日期前缀」。
+
+也可以双击 `RenameTime.exe` 打开设置界面，在 **「右键菜单」** 标签页点 **【注册到右键菜单】**。
 
 > 注册只写入当前用户的注册表（`HKCU\Software\Classes`），**不需要管理员权限**；
-> 卸载时点【从右键菜单移除】再删除程序文件即可。
+> 卸载时在设置里点【从右键菜单移除】，再删除整个 `RenameTime` 文件夹即可。
+> 移动文件夹位置后需要重新注册一次（右键菜单记录的是 `relay.vbs` 的绝对路径）。
 
 ## 二、功能选项（设置界面）
 
@@ -187,11 +216,14 @@
 
 ```bat
 RenameTime.exe                  打开设置界面
-RenameTime.exe --run 文件...    按设置执行（右键菜单内部调用）
+install.bat                     注册右键菜单（等价于 RenameTime.exe --register）
 RenameTime.exe --register      注册右键菜单
 RenameTime.exe --unregister    注销右键菜单
 RenameTime.exe --status        查看注册状态
 RenameTime.exe --undo          撤销最近一批重命名
+rem 以下为内部调用：
+RenameTime.exe --run 文件...    直接执行一批（命令行/拖拽测试用）
+RenameTime.exe --drain         收齐 relay.vbs 转发队列后执行（右键菜单实际走的入口）
 ```
 
 把文件/文件夹直接拖到 `RenameTime.exe` 图标上 = 打开预览窗口（先看效果再执行）。
@@ -207,8 +239,10 @@ A：在「右键菜单」页的「菜单显示文字」里手动填写即可覆�
 **Q：右键点了没反应/看不到菜单？**
 A：先双击 exe 打开设置 →「右键菜单」→【检查注册状态】确认已注册；若移动过程序位置，重新注册一次。程序每次被调用都会写日志 `%APPDATA%\RenameTime\launch.log`，里面能看到系统到底传了哪些参数、出错在哪一步，把该文件发给我即可定位。
 
-**Q：多选了很多文件，会弹很多次窗口吗？**
-A：不会。资源管理器对传统右键菜单（注册表静态项）的机制是**每个选中文件各启动一次进程**（且命令里只能用 `%1` 传第一个参数，没有“一次传全部”的写法）。本程序用「队列 + 主控进程」把这些进程自动聚合成**一批**：第一个进程当主控，等约 1 秒收齐其它进程递交的路径后统一执行，只弹一次结果窗口，其余进程静默退出。副产物是每个文件都要启动一次程序，因此**一次选中几十个文件时需要等待几秒**（exe 较大，解压启动有开销），属于正常现象。
+**Q：多选了很多文件，会弹很多次窗口吗？怎么还能更快？**
+A：不会。资源管理器对传统右键菜单（注册表静态项）的机制是**每个选中项各调用一次命令**，且命令里只能用 `%1`，系统没有「一次传全部文件」的静态菜单写法。
+所以本程序把命令注册到极轻的转发脚本 `relay.vbs`：每个文件只起一次这个约 50 毫秒的小脚本（写一个路径文件就退出），真正干活的 `RenameTime.exe --drain` **只启动一个进程**，等全部路径到齐后统一处理，只弹一次结果窗口。
+因此耗时只随文件数缓慢上升（1 个约 1.4 秒、20 个约 3.4 秒、40 个约 6.6 秒），且重命名本身每个文件只要约 1 毫秒。
 
 **Q：为什么菜单项要放在最上面？**
 A：避免和系统自带的「打开」混淆（点错会直接用默认程序打开文件，比如 html 会弹出浏览器）。菜单项已通过 `Position=Top` 固定在右键菜单最顶端。
@@ -231,12 +265,17 @@ A：程序内部使用 `\\?\` 长路径 API 调用，正常支持。
 |---|---|
 | `rename_time.py` | 完整源码（Python + wxPython） |
 | `i18n.py` | 多语言词条模块（中/英/日/俄，129 词条 × 4 语言） |
-| `RenameTime.exe` | 编译好的主程序（见 [Releases](../../releases)） |
+| `relay.vbs` | 右键菜单转发脚本（打包时放在 exe 同目录；多选时只起轻量脚本，主程序单进程处理） |
+| `install.bat` | 一键注册右键菜单（打包进 zip） |
+| `RenameTime/` | 编译好的程序文件夹（见 [Releases](../../releases)）：`RenameTime.exe` + `_internal` + `relay.vbs` + `install.bat` |
 | `test_i18n.py` | 多语言模块自测（键对齐、占位符、格式化与回退，19 项断言） |
 | `test_engine.py` | 重命名引擎自测脚本（26 项断言） |
+| `test_queue.py` | 右键聚合队列回归测试（坏行容忍、并发追加、残留锁恢复，18 项断言） |
+| `test_relay.py` | relay.vbs + `--drain` 端到端测试（12 文件并发 → 仅 1 个主进程等，17 项断言） |
 | `cli_smoke_test.py` | exe 命令行端到端测试（9 项断言） |
 | `shellexec_probe.py` | 右键菜单真实调用验证（ShellExecuteW + 多进程聚合，7 项断言） |
 | `gui_smoke_test.py` | GUI 冒烟测试（四种语言建窗、切换重建、撤销页，39 项断言） |
+| `exe_gui_test.py` | 打包 exe 四语言窗口测试（8 项断言） |
 | `perf_bench.py` | 右键改名性能基准（耗时 + 是否漏改，需先注册右键菜单） |
 | `make_icon.py` | 图标生成脚本 |
 | `app_icon.ico` | 程序图标 |
@@ -249,13 +288,21 @@ python rename_time.py            :: 设置界面
 python rename_time.py --register :: 注册右键菜单（指向 pythonw + 脚本）
 ```
 
-自行编译 exe（需 `pip install pyinstaller`）：
+自行编译 exe（需 `pip install pyinstaller`，产出可直接运行的 `RenameTime` 文件夹）：
 
 ```bat
 python make_icon.py
-python -m PyInstaller --onefile --windowed --name RenameTime --icon app_icon.ico rename_time.py rename_time.spec
+python -m PyInstaller --onedir --windowed --name RenameTime --icon app_icon.ico ^
+    --distpath build\dist --workpath build\onedir --specpath build ^
+    --exclude-module hashlib --exclude-module _hashlib --exclude-module _ssl ^
+    --exclude-module ssl --exclude-module wx.html --exclude-module email ^
+    --exclude-module tarfile rename_time.py
+copy relay.vbs install.bat build\dist\RenameTime\
 ```
 
+> 也可以直接用仓库里的 `RenameTime.spec`（onedir 配置）打包，再把 `relay.vbs`、`install.bat`
+> 复制到输出目录。注意**不要排除 `gettext`**（argparse 在 Python 3.13 会导入它，排除后启动即崩）；
+> `excludes` 每项都经源码核实为无引用，误删会退回 15 MB 且可能崩溃。
 > 注意：`i18n.py` 会被 PyInstaller 自动作为依赖打包，无需单独列出。
 
 运行全部测试：
@@ -263,8 +310,10 @@ python -m PyInstaller --onefile --windowed --name RenameTime --icon app_icon.ico
 ```bat
 python test_i18n.py
 python test_engine.py
+python test_queue.py
 python gui_smoke_test.py     :: 需 wxPython
 python cli_smoke_test.py     :: 需先打包 exe
+python test_relay.py         :: 需先打包 exe + relay.vbs
 python shellexec_probe.py    :: 需先注册右键菜单
 ```
 

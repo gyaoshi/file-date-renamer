@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
 """右键改名端到端基准：耗时 + 是否漏改。
 
-用例目录放在系统临时目录下，运行结束不主动删除（避免触发批量删除保护）。
+走真实右键动词（ShellExecuteW "RenameTime"），与资源管理器点菜单一致。
+配置与队列放在独立的临时 HOME（RENAMETIME_HOME），不影响本机实际设置。
 """
 import os, sys, time, tempfile, shutil, ctypes, json, io, glob
 
-HOME = os.path.join(os.environ["APPDATA"], "RenameTime")
+HOME = tempfile.mkdtemp(prefix="rtbench_home_")
+os.environ["RENAMETIME_HOME"] = HOME
 
 
 def e2e(n, root):
@@ -17,13 +19,14 @@ def e2e(n, root):
             f.write("x")
         names.append(p)
     with io.open(os.path.join(HOME, "config.json"), "w", encoding="utf-8") as f:
-        json.dump({"direct_mode": True, "show_result": False,
+        json.dump({"date_source": "modified", "date_format": "%Y%m%d",
+                   "separator": " ", "direct_mode": True, "show_result": False,
                    "record_history": False}, f, ensure_ascii=False)
     t = time.perf_counter()
     for p in names:
         ctypes.windll.shell32.ShellExecuteW(None, "RenameTime", p, None, None, 1)
     t0 = time.perf_counter()
-    while time.perf_counter() - t0 < 20:
+    while time.perf_counter() - t0 < 40:
         if not glob.glob(os.path.join(sb, "f*.txt")):
             break
         time.sleep(0.02)
@@ -49,6 +52,8 @@ def main():
                      % (bad, len(times), times[len(times) // 2], times[0], times[-1]))
     sys.stdout.write("临时目录: %s\n" % root)
     sys.stdout.flush()
+    shutil.rmtree(root, ignore_errors=True)
+    shutil.rmtree(HOME, ignore_errors=True)
 
 
 if __name__ == "__main__":
