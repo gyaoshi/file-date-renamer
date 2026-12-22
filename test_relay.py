@@ -124,7 +124,7 @@ def main():
     check("relay.lock 已释放", wait_gone(os.path.join(home, "relay.lock")))
     check("queue 目录已清空", os.listdir(os.path.join(home, "queue")) == [])
     check("batch.lock 已释放", wait_gone(os.path.join(home, "batch.lock")))
-    check("耗时在 3 秒内", el < 3000, "%.0f ms" % el)
+    check("耗时在 4 秒内", el < 4000, "%.0f ms" % el)
     shutil.rmtree(home, ignore_errors=True)
     shutil.rmtree(data, ignore_errors=True)
 

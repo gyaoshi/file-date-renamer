@@ -17,7 +17,7 @@
 
 Option Explicit
 
-Dim args, target, fso, sh, home, qdir, lockPath, exePath, queued, locked, i, f
+Dim args, target, fso, sh, home, qdir, lockPath, exePath, queued, locked, i, f, tmpName, tmpPath, finalPath
 
 Set args = WScript.Arguments
 If args.Count < 1 Then WScript.Quit 0
@@ -39,15 +39,26 @@ If Not fso.FolderExists(home) Then fso.CreateFolder home
 If Not fso.FolderExists(qdir) Then fso.CreateFolder qdir
 On Error GoTo 0
 
-' Write the path to a unique UTF-16 file (safe for any character, no locking)
+' Write the path to a unique UTF-16 file (safe for any character, no locking).
+' Write to a .part- temp file first, then rename it into place, so the main
+' process never reads a half-written path.
 queued = False
 For i = 1 To 30
     On Error Resume Next
-    Set f = fso.CreateTextFile(qdir & "\" & fso.GetTempName(), False, True)
+    tmpName = fso.GetTempName()
+    tmpPath = qdir & "\" & ".part-" & tmpName
+    finalPath = qdir & "\" & Left(tmpName, Len(tmpName) - 4) & ".q"
+    Set f = fso.CreateTextFile(tmpPath, False, True)
     If Err.Number = 0 Then
         f.Write target
         f.Close
-        queued = True
+        fso.MoveFile tmpPath, finalPath
+        If Err.Number = 0 Then
+            queued = True
+        End If
+    End If
+    If Not queued Then
+        fso.DeleteFile tmpPath, True
     End If
     Err.Clear
     On Error GoTo 0

@@ -50,7 +50,7 @@ import time
 import i18n
 
 APP_NAME = "RenameTime"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 VERB_KEY_NAME = "RenameTime"            # 注册表 verb 键名（保持 ASCII）
 MAX_HISTORY = 50
 
@@ -336,23 +336,43 @@ def relay_pending():
         return []
 
 
-def drain_relay_queue(quiet=0.45, cap=8.0, empty_wait=0.25):
+PART_PREFIX = ".part-"
+
+
+def drain_relay_queue(quiet=0.3, cap=8.0, empty_wait=0.25):
     """收集 relay.vbs 投递的全部路径（等队列不再增长后再一次性取走）。
 
     资源管理器多选时每个文件各启动一个 relay.vbs（约 50ms 的小脚本），
     它们各自往 queue/ 写一个独立文件后退出；这里等新文件不再出现达
     quiet 秒，说明所有 relay 都已投递完毕，然后全部读出并删除。
+
+    relay.vbs 先写 `.part-*` 临时文件，关闭后再原子改名成最终文件，
+    所以这里只把非 `.part-` 文件算作待处理项；偶尔残留的 `.part-` 文件
+    超过 30 秒后清理。读不出/空文件保留重试，超时才丢弃，避免把正在
+    写入的路径误删。
     """
     qdir = _relay_queue_dir()
     t0 = last_change = time.time()
     last_n = -1
     while True:
         try:
-            n = sum(1 for x in os.listdir(qdir)
-                    if os.path.isfile(os.path.join(qdir, x)))
+            entries = os.listdir(qdir)
         except OSError:
-            n = 0
+            entries = []
         now = time.time()
+        n = 0
+        for x in entries:
+            p = os.path.join(qdir, x)
+            if not os.path.isfile(p):
+                continue
+            if x.startswith(PART_PREFIX):
+                try:
+                    if now - os.path.getmtime(p) > 30:
+                        os.remove(p)
+                except OSError:
+                    pass
+                continue
+            n += 1
         if n != last_n:
             last_n, last_change = n, now
         if n > 0 and now - last_change >= quiet:
@@ -369,15 +389,22 @@ def drain_relay_queue(quiet=0.45, cap=8.0, empty_wait=0.25):
         names = []
     for name in names:
         p = os.path.join(qdir, name)
-        if not os.path.isfile(p):
+        if not os.path.isfile(p) or name.startswith(PART_PREFIX):
             continue
         s = _read_relay_file(p)
         if s:
             paths.append(s)
-        try:
-            os.remove(p)
-        except OSError:
-            pass
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+        else:
+            # 读不出（可能仍被写入/损坏）：先留着，陈旧了才丢
+            try:
+                if time.time() - os.path.getmtime(p) > 10:
+                    os.remove(p)
+            except OSError:
+                pass
     return normalize_paths(paths)
 
 
@@ -1205,13 +1232,24 @@ def registration_status():
 # GUI（wxPython）
 # ---------------------------------------------------------------------------
 
-try:
-    import wx
-except Exception:  # 无 GUI 环境时仅提供命令行能力
-    wx = None
+wx = None
+_GUI_NAMES = frozenset(('_GREY', '_Page', 'BasicPage', 'AdvancedPage', 'MenuPage', 'UndoPage', 'AboutPage', 'SettingsFrame', '_FilesDropTarget', 'PreviewFrame', 'ResultDialog'))
 
 
-if wx is not None:
+def _ensure_gui():
+    """按需导入 wxPython 并定义界面类。
+
+    右键直接改名（direct_mode 且不显示结果窗口）时完全不需要加载 wx，
+    把 wx 的导入推迟到这里，可以让 --drain 快速退出。
+    """
+    global wx, _GREY, _Page, BasicPage, AdvancedPage, MenuPage, UndoPage, AboutPage, SettingsFrame, _FilesDropTarget, PreviewFrame, ResultDialog
+    if wx is not None:
+        return
+    try:
+        import wx
+    except Exception:  # 无 GUI 环境时仅提供命令行能力
+        wx = None
+        return
 
     _GREY = (0x60, 0x60, 0x60)
 
@@ -2080,10 +2118,30 @@ if wx is not None:
             self.EndModal(wx.ID_OK)
 
 
+def __getattr__(name):
+    """兼容测试/旧代码直接访问 rename_time.SettingsFrame 等界面类。"""
+    if name in _GUI_NAMES and wx is None:
+        _ensure_gui()
+    g = globals()
+    if name in g:
+        return g[name]
+    raise AttributeError("module %r has no attribute %r" % (__name__, name))
+
+
 def gui_settings():
+    _ensure_gui()
+    if wx is None:
+        return
     app = wx.App(False)
     SettingsFrame().Show()
     app.MainLoop()
+
+
+def _run_engine_only(paths, cfg):
+    plans = build_plans(collect_targets(paths, cfg), cfg)
+    stats = execute_plans(plans, cfg)
+    print(i18n.tr("rs.summary", stats["ok"], stats["skip"], stats["error"]))
+    return 0
 
 
 def gui_run(paths):
@@ -2100,11 +2158,18 @@ def gui_run(paths):
         append_launch_log("  执行结果：成功 %d，跳过 %d，失败 %d" % (
             stats["ok"], stats["skip"], stats["error"]))
         if cfg.get("show_result"):
+            _ensure_gui()
+            if wx is None:
+                print(i18n.tr("rs.summary", stats["ok"], stats["skip"], stats["error"]))
+                return 0
             app = wx.App(False)
             ResultDialog(None, stats).ShowModal()
         else:
             print(i18n.tr("rs.summary", stats["ok"], stats["skip"], stats["error"]))
         return 0
+    _ensure_gui()
+    if wx is None:
+        return _run_engine_only(paths, cfg)
     app = wx.App(False)
     PreviewFrame(paths, cfg).Show()
     app.MainLoop()
@@ -2146,6 +2211,7 @@ def _setup_console():
 def notify_no_paths():
     """没有收到任何有效路径时给出明确提示（避免“点了没反应”）。"""
     append_launch_log("  警告：没有收到任何有效路径")
+    _ensure_gui()
     if wx is None:
         print(i18n.tr("np.msg"))
         return
@@ -2162,35 +2228,52 @@ def _process_paths(paths):
     if not paths:
         notify_no_paths()
         return 0
-    if wx is None:
-        # 无 GUI 环境：纯引擎执行
-        cfg = load_config()
-        plans = build_plans(collect_targets(paths, cfg), cfg)
-        stats = execute_plans(plans, cfg)
-        print(i18n.tr("rs.summary", stats["ok"], stats["skip"], stats["error"]))
-        return 0
     return gui_run(paths)
+
+
+def _wait_become_leader(timeout=15.0):
+    """成为批次主控；若另一主控正在收尾，等它释放锁后接管而不是直接退出。
+
+    最后一个 relay 可能在旧主控释放 relay.lock 之前写出路径，又看到锁还在
+    而没有另起进程；旧主控在释放 relay.lock 之后会补收一次队列。若 relay 在
+    释放之后启动新主控，它可能撞上旧主控还没放开的 batch.lock，此时必须等待
+    接管，否则它的路径就会变成无人处理的孤儿。
+    """
+    deadline = time.time() + timeout
+    while True:
+        if try_become_leader():
+            return True
+        if time.time() >= deadline:
+            return False
+        time.sleep(0.03)
 
 
 def _drain_main():
     """--drain：收齐 relay.vbs 投递的全部路径，在同一个进程里处理整批。"""
-    if not try_become_leader():
-        append_launch_log("  --drain：已有主控在运行，本进程退出")
+    if not _wait_become_leader():
+        append_launch_log("  --drain：等待主控锁超时，本进程退出")
         return 0
     rc = 0
+    released = False
     try:
         paths = drain_relay_queue()
         append_launch_log("  --drain：收齐 %d 个路径: %r" % (len(paths), paths))
         if paths:
             rc = _process_paths(paths)
-        # 收尾前再等一小段：relay 若在收尾瞬间投递，它看到 relay.lock 还在
-        # 就不会另起进程，必须由本进程把这条路径一并处理掉
-        time.sleep(0.08)
-        extra = drain_relay_queue(quiet=0.2, cap=1.2)
-        if extra:
+        # 先放 relay.lock 再补收：此后再来的 relay 会看到无锁并另起新主控；
+        # 而在放锁之前写好的路径，全部由下面这一轮补收兜底，不会出现
+        # 「relay 看到锁还在没起进程，旧主控却已经收工」的丢路径窗口。
+        _release_relay_lock()
+        released = True
+        for _ in range(3):
+            extra = drain_relay_queue(quiet=0.15, cap=1.0, empty_wait=0.03)
+            if not extra:
+                break
             append_launch_log("  --drain：补处理收尾瞬间挤入的 %d 个路径" % len(extra))
             rc = _process_paths(extra)
     finally:
+        if not released:
+            _release_relay_lock()
         try:
             os.remove(_lock_path())
         except OSError:
@@ -2241,10 +2324,7 @@ def main(argv=None):
         print(i18n.tr("undo.done", ok, err))
         return 0
     if args.drain:
-        try:
-            return _drain_main()
-        finally:
-            _release_relay_lock()       # 主控结束时才放：期间来投递的 relay 不会再起新进程
+        return _drain_main()
     if args.run:
         paths = normalize_paths(args.paths)
         append_launch_log("  --run 直接收到 %d 个参数 -> %d 个路径: %r" % (
@@ -2306,6 +2386,7 @@ def main(argv=None):
         return _process_paths(normalize_paths(args.paths))
 
     # 默认：打开设置界面
+    _ensure_gui()
     if wx is None:
         parser.print_help()
         return 1

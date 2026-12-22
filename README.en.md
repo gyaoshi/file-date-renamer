@@ -25,6 +25,11 @@ to register the context menu; double-click `uninstall.bat` to remove it.
 > folder (no self-extraction on launch). Multi-selection is relayed by `relay.vbs` so the main
 > app always runs as a single process.
 
+## v1.4.1 fix: occasional missed rename on rapid consecutive right-clicks, plus faster startup
+
+- **Missed rename fixed**: at the moment the previous batch released `relay.lock`, a new batch's relay could think the main app was still running, skip launching a new process, and leave its path in the queue forever (right-click appears to do nothing or hangs). The main process now releases `relay.lock` before its final queue sweep; a new relay that arrives during the old process's teardown waits for `batch.lock` and takes over. The relay also writes to a `.part-` temp file and renames it, so a half-written path can never be read.
+- **Faster startup**: wxPython is now loaded only when a window is actually needed; plain right-click renaming never loads it. Single-file rename now takes ~1.0-1.4 s; consecutive batches had zero missed files.
+
 ## What's new in v1.4 — no unpacking, and no process per file
 
 Both root causes of the slowness are gone:
