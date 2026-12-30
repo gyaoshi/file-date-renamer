@@ -49,9 +49,10 @@ import time
 
 import i18n
 import hotkey as hk
+import tray as tray_ui
 
 APP_NAME = "RenameTime"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.6.0"
 VERB_KEY_NAME = "RenameTime"            # 注册表 verb 键名（保持 ASCII）
 MAX_HISTORY = 50
 
@@ -1246,11 +1247,24 @@ def hotkey_pid_path():
     return os.path.join(app_dir(), "hotkey.pid")
 
 
+def hotkey_state_path():
+    return os.path.join(app_dir(), "hotkey.state")
+
+
 def hotkey_status():
-    """查询快捷键后台常驻状态：{"running": bool, "pid": int}。"""
+    """查询快捷键后台常驻状态：{"running": bool, "pid": int, "active": bool}。
+
+    active 表示快捷键当前是否处于注册生效状态：托盘菜单可以只暂停快捷键而
+    保留后台进程（托盘图标仍在），此时 running=True 而 active=False。
+    """
     pid = hk.read_pid(hotkey_pid_path())
     running = pid > 0 and hk.process_alive(pid)
-    return {"running": running, "pid": pid if running else 0}
+    active = running
+    if running:
+        st = hk.read_state(hotkey_state_path())
+        if st is not None:
+            active = st
+    return {"running": running, "pid": pid if running else 0, "active": active}
 
 
 def hotkey_command_line():
@@ -1365,10 +1379,11 @@ def stop_hotkey_daemon(timeout=2.5):
     pid_path = hotkey_pid_path()
     pid = hk.read_pid(pid_path)
     if pid <= 0 or not hk.process_alive(pid) or not _is_our_daemon(pid):
-        try:
-            os.remove(pid_path)
-        except OSError:
-            pass
+        for p in (pid_path, hotkey_state_path()):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
         return True
     hk.signal_stop()
     deadline = time.time() + timeout
@@ -1378,11 +1393,11 @@ def stop_hotkey_daemon(timeout=2.5):
         time.sleep(0.03)
     still = hk.process_alive(pid)
     if not still:
-        try:
-            if hk.read_pid(pid_path) == pid:
-                os.remove(pid_path)
-        except OSError:
-            pass
+        for p in (pid_path, hotkey_state_path()):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
     return not still
 
 
@@ -1398,7 +1413,7 @@ def apply_hotkey_settings(cfg, old_hotkey=None):
         set_hotkey_autostart(False)
         return True, ""
     st = hotkey_status()
-    if st["running"] and old_hotkey == hotkey:
+    if st["running"] and st.get("active", True) and old_hotkey == hotkey:
         set_hotkey_autostart(True)
         return True, "running"
     stop_hotkey_daemon()
@@ -1412,7 +1427,8 @@ def apply_hotkey_settings(cfg, old_hotkey=None):
 
 def pause_hotkey_for_capture():
     """设置界面录制快捷键前暂停后台进程，释放组合键给界面捕获。"""
-    if hotkey_status()["running"]:
+    st = hotkey_status()
+    if st["running"] and st.get("active", True):
         stop_hotkey_daemon()
         return True
     return False
@@ -1428,6 +1444,85 @@ def resume_hotkey_after_capture():
 def _hotkey_rename(paths, cfg):
     plans = build_plans(collect_targets(paths, cfg), cfg)
     return execute_plans(plans, cfg)
+
+
+TRAY_CMD_OPEN = 1001
+TRAY_CMD_TOGGLE = 1002
+TRAY_CMD_AUTOSTART = 1003
+TRAY_CMD_INFO = 1004
+TRAY_CMD_QUIT = 1005
+
+
+def tray_icon_path():
+    """托盘图标文件（源码运行取项目目录，打包后取 _internal 或 exe 同目录）。"""
+    candidates = []
+    if getattr(sys, "frozen", False):
+        base = getattr(sys, "_MEIPASS", None)
+        if base:
+            candidates.append(os.path.join(base, "app_icon.ico"))
+        candidates.append(os.path.join(os.path.dirname(os.path.abspath(sys.executable)),
+                                       "app_icon.ico"))
+    candidates.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "app_icon.ico"))
+    for p in candidates:
+        if os.path.exists(p):
+            return p
+    return None
+
+
+def open_settings_window():
+    """从托盘打开设置窗口（新起一个不带参数的进程）。"""
+    try:
+        import subprocess
+        if getattr(sys, "frozen", False):
+            cmd = [os.path.abspath(sys.executable)]
+        else:
+            exe = sys.executable
+            pyw = os.path.join(os.path.dirname(os.path.abspath(exe)), "pythonw.exe")
+            if os.path.exists(pyw):
+                exe = pyw
+            cmd = [exe, os.path.abspath(__file__)]
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                close_fds=True,
+                                creationflags=0x00000008 | 0x00000200)
+        try:
+            import ctypes
+            ctypes.windll.user32.AllowSetForegroundWindow(int(proc.pid))
+        except Exception:
+            pass
+        return True
+    except Exception as e:
+        append_launch_log("  [tray] 打开设置窗口失败: %r" % (e,))
+        return False
+
+
+def _tray_message_box(text, flags=0x40):
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, text, APP_NAME, flags)
+    except Exception:
+        pass
+
+
+def _tray_toggle_hotkey(ctl):
+    """托盘菜单「启用快捷键」：暂停/恢复注册，并同步配置与开机自启。"""
+    cfg = load_config()
+    if ctl is not None and ctl.registered:
+        ctl.unregister()
+        cfg["hotkey_enabled"] = False
+        save_config(cfg)
+        set_hotkey_autostart(False)
+        append_launch_log("  [tray] 快捷键已暂停")
+        return False
+    if ctl is not None and ctl.register():
+        cfg["hotkey_enabled"] = True
+        save_config(cfg)
+        set_hotkey_autostart(True)
+        append_launch_log("  [tray] 快捷键已启用")
+        return True
+    _tray_message_box(i18n.tr("hk.err.conflict",
+                              cfg.get("hotkey") or hk.DEFAULT_HOTKEY), flags=0x30)
+    return False
 
 
 def hotkey_action(cfg):
@@ -1453,9 +1548,15 @@ def hotkey_action(cfg):
 
 
 def _hotkey_main():
-    """--hotkey：后台常驻，监听全局快捷键。每次触发重新读配置保证即时生效。"""
+    """--hotkey：后台常驻，监听全局快捷键，并在右下角通知区域显示托盘图标。
+
+    托盘右键菜单：打开设置 / 启用快捷键（可暂停后保留托盘）/ 开机自启动 /
+    显示当前快捷键 / 退出后台。左键单击直接打开设置窗口。
+    菜单每次打开都重新读配置，所以界面里的改动立即反映，无需重启后台。
+    """
     cfg = load_config()
     hotkey = cfg.get("hotkey") or hk.DEFAULT_HOTKEY
+    log = lambda m: append_launch_log("  [hotkey] " + m)
 
     def trigger():
         try:
@@ -1464,8 +1565,56 @@ def _hotkey_main():
             import traceback
             append_launch_log("  [hotkey] 处理出错：\n" + traceback.format_exc())
 
+    tray_obj = [None]
+
+    def get_menu():
+        cfg2 = load_config()
+        tr = i18n.tr
+        enabled = bool(cfg2.get("hotkey_enabled"))
+        auto = hotkey_autostart_enabled()
+        hk_text = cfg2.get("hotkey") or hotkey
+        tip = tr("tray.tip", hk_text) if enabled else tr("tray.tip.paused", hk_text)
+        items = [
+            (TRAY_CMD_OPEN, tr("tray.open"), None, True),
+            None,
+            (TRAY_CMD_TOGGLE, tr("tray.toggle"), enabled, True),
+            (TRAY_CMD_AUTOSTART, tr("tray.autostart"), auto, True),
+            (TRAY_CMD_INFO, tr("tray.hotkey", hk_text), None, False),
+            None,
+            (TRAY_CMD_QUIT, tr("tray.quit"), None, True),
+        ]
+        return tip, items
+
+    def on_command(cmd):
+        ctl = getattr(tray_obj[0], "control", None)
+        try:
+            if cmd == TRAY_CMD_OPEN:
+                open_settings_window()
+            elif cmd == TRAY_CMD_TOGGLE:
+                _tray_toggle_hotkey(ctl)
+            elif cmd == TRAY_CMD_AUTOSTART:
+                new = not hotkey_autostart_enabled()
+                set_hotkey_autostart(new)
+                log("托盘：开机自启动 %s" % ("开启" if new else "关闭"))
+            elif cmd == TRAY_CMD_QUIT:
+                cfg2 = load_config()
+                cfg2["hotkey_enabled"] = False
+                save_config(cfg2)
+                set_hotkey_autostart(False)
+                log("托盘：退出后台")
+                if ctl is not None:
+                    ctl.quit()
+        finally:
+            hk.trim_working_set()
+
+    def on_activate():
+        open_settings_window()
+        hk.trim_working_set()
+
+    tray = tray_ui.TrayIcon(tray_icon_path(), get_menu, on_command, on_activate, log=log)
+    tray_obj[0] = tray
     return hk.run_loop(hotkey, trigger, pid_path=hotkey_pid_path(),
-                       log=lambda m: append_launch_log("  [hotkey] " + m))
+                       log=log, tray=tray, state_path=hotkey_state_path())
 
 
 # ---------------------------------------------------------------------------
@@ -1958,7 +2107,9 @@ def _ensure_gui():
         def refresh_status(self):
             st = hotkey_status()
             if st["running"]:
-                if hotkey_autostart_enabled():
+                if not st.get("active", True):
+                    txt = i18n.tr("hk.status.paused.tray", st["pid"])
+                elif hotkey_autostart_enabled():
                     txt = i18n.tr("hk.status.run.auto", st["pid"])
                 else:
                     txt = i18n.tr("hk.status.run", st["pid"])
@@ -2710,7 +2861,10 @@ def main(argv=None):
         st = hotkey_status()
         cfg = load_config()
         if st["running"]:
-            print(i18n.tr("hk.cli.running", st["pid"], cfg.get("hotkey")))
+            if st.get("active", True):
+                print(i18n.tr("hk.cli.running", st["pid"], cfg.get("hotkey")))
+            else:
+                print(i18n.tr("hk.cli.paused", st["pid"]))
         else:
             print(i18n.tr("hk.cli.stopped"))
         return 0

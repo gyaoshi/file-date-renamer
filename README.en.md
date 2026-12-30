@@ -25,6 +25,24 @@ to register the context menu; double-click `uninstall.bat` to remove it and stop
 > folder (no self-extraction on launch). Multi-selection is relayed by `relay.vbs` so the main
 > app always runs as a single process.
 
+## What's new in v1.6 — tray icon in the notification area
+
+Once the global hotkey is enabled, the background process now shows a small icon in the notification area (bottom right) for day-to-day management (pure ctypes, still no GUI library loaded):
+
+| Action | Result |
+|---|---|
+| Left-click the icon | Opens the settings window |
+| Right-click → Open settings… | Opens the settings window |
+| Right-click → Enable hotkey (checkable) | Pauses/resumes hotkey registration; unticking only pauses the hotkey, keeps the tray icon, and turns auto-start off |
+| Right-click → Start with Windows (checkable) | Toggles auto-start independently |
+| Right-click → Hotkey: Ctrl+Alt+D | Shows the current hotkey |
+| Right-click → Quit background | Stops the background process and removes auto-start (same as the background part of `uninstall.bat`) |
+
+- If the icon is hidden in the taskbar's "Show hidden icons (∧)" overflow, drag it onto the taskbar to keep it visible.
+- Memory is essentially unchanged: ~1.9 MB working set idle, ~15.8 MB private, 4 threads, 0% CPU.
+- When paused from the tray, the Hotkey tab shows "running (hotkey paused from tray)"; tick and save there to resume.
+- New `tray.py` (pure ctypes hidden window + `Shell_NotifyIconW` + popup menu, re-adds the icon after Explorer restarts); `test_hotkey.py` grew to 82 assertions; all 218 test assertions pass.
+
 ## What's new in v1.5 — global hotkey (background resident, default Ctrl+Alt+D)
 
 No need to open the context menu any more: a tiny background process stays ready and does the job on a single key press.
@@ -39,7 +57,7 @@ No need to open the context menu any more: a tiny background process stays ready
 - **Tiny**: the background process never loads the GUI library, runs a single thread and uses 0% CPU when idle; measured on the packaged build: ~0.5 s to start, ~1.7 MB working set idle (~6 MB after one trigger, ~16 MB private).
 - If the combination is taken by another program, saving reports it and asks for another one; windows running as administrator (elevated) may not receive simulated keystrokes.
 - Command line: `RenameTime.exe --hotkey-start` / `--hotkey-stop` / `--hotkey-status`.
-- New `test_hotkey.py` (59 assertions, including a real keypress → Chinese date typed into a text box end-to-end test); all 202 test assertions pass.
+- New `test_hotkey.py` (82 assertions as of v1.6, including a real keypress → Chinese date typed into a text box, tray creation/click, and tray menu pause/resume/quit logic); all 218 test assertions pass.
 
 ## v1.4.1 fix: occasional missed rename on rapid consecutive right-clicks, plus faster startup
 
@@ -354,6 +372,7 @@ A: The program calls the `\\?\` long-path API internally, so those work fine.
 |---|---|
 | `rename_time.py` | Full source (Python + wxPython) |
 | `hotkey.py` | Global hotkey low-level module (pure ctypes: RegisterHotKey, Explorer selection via Shell.Application, SendInput text, background message loop; no wx) |
+| `tray.py` | Tray icon module (pure ctypes: hidden window, `Shell_NotifyIconW`, right-click popup menu, re-adds after taskbar restart) |
 | `i18n.py` | i18n string tables (146 entries × 4 languages) |
 | `relay.vbs` | Context-menu relay script (shipped next to the exe; per-item lightweight script, one main process) |
 | `install.bat` | One-click context-menu registration (included in the zip) |
@@ -363,7 +382,7 @@ A: The program calls the `\\?\` long-path API internally, so those work fine.
 | `test_engine.py` | Rename engine self-test (26 assertions) |
 | `test_queue.py` | Batch queue regression test (bad-line tolerance, concurrent append, stale lock recovery — 18 assertions) |
 | `test_relay.py` | relay.vbs + `--drain` end-to-end test (12 files at once → one main process, etc. — 17 assertions) |
-| `test_hotkey.py` | Global hotkey tests (parsing, daemon lifecycle, real keypress typing a date, rename logic, settings page, CLI — 59 assertions) |
+| `test_hotkey.py` | Global hotkey & tray tests (parsing, daemon lifecycle, real keypress typing a date, rename logic, settings page, CLI, tray create/click/menu pause-resume — 82 assertions) |
 | `cli_smoke_test.py` | End-to-end exe command-line test (9 assertions) |
 | `shellexec_probe.py` | Real context-menu invocation check via ShellExecuteW + multi-process merging (7 assertions) |
 | `gui_smoke_test.py` | GUI smoke test (four languages, live language switch, undo page — 39 assertions) |

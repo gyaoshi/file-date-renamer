@@ -116,6 +116,7 @@ ZH = {
                 "· 在资源管理器里选中文件/文件夹后按快捷键：按当前设置直接添加日期（静默执行，不弹窗）\n"
                 "· 在其他程序输入文字时按快捷键：在光标处插入当天日期（按上方「日期格式」生成，不含时间）\n"
                 "· 在资源管理器的地址栏或重命名输入框里按：同样插入日期\n"
+                "托盘：启用后右下角通知区域会出现托盘图标，右键可打开设置、暂停/启用快捷键、切换开机自启或退出后台，左键单击也可打开设置。\n"
                 "说明：后台进程不加载界面库，空闲时 CPU 占用为 0；以管理员身份运行的窗口可能接收不到模拟按键。",
     "hk.status.run": "后台状态：运行中（PID {0}）",
     "hk.status.run.auto": "后台状态：运行中（PID {0}，已开启开机自启）",
@@ -127,6 +128,15 @@ ZH = {
     "hk.cli.stopped": "全局快捷键后台未运行",
     "hk.cli.started": "全局快捷键后台已启动：{0}",
     "hk.cli.stopped.ok": "全局快捷键后台已停止",
+    "tray.tip": "RenameTime 全局快捷键：{0}",
+    "tray.tip.paused": "RenameTime 快捷键已暂停（{0}）",
+    "tray.open": "打开设置…",
+    "tray.toggle": "启用快捷键",
+    "tray.autostart": "开机自启动",
+    "tray.hotkey": "快捷键：{0}",
+    "tray.quit": "退出后台",
+    "hk.cli.paused": "全局快捷键后台运行中（快捷键已暂停）：PID {0}",
+    "hk.status.paused.tray": "后台状态：运行中（PID {0}，快捷键已在托盘暂停）",
     # 基本设置
     "basic.source": "日期来源",
     "src.created": "创建日期",
@@ -308,6 +318,7 @@ EN = {
                 "· With files/folders selected in Explorer, press the hotkey: adds the date using the current settings (silent, no window).\n"
                 "· While typing in another app, press the hotkey: inserts today's date at the cursor (uses the date format above, without time).\n"
                 "· In Explorer's address bar or rename box, the same key inserts the date.\n"
+                "Tray: once enabled, an icon appears in the notification area; right-click it to open settings, pause/enable the hotkey, toggle auto-start or quit the background (left click also opens settings).\n"
                 "Note: the background process does not load the GUI library and uses 0% CPU when idle; windows running as administrator may not receive simulated keystrokes.",
     "hk.status.run": "Background: running (PID {0})",
     "hk.status.run.auto": "Background: running (PID {0}, auto-start on)",
@@ -319,6 +330,15 @@ EN = {
     "hk.cli.stopped": "Global hotkey background is not running",
     "hk.cli.started": "Global hotkey background started: {0}",
     "hk.cli.stopped.ok": "Global hotkey background stopped",
+    "tray.tip": "RenameTime hotkey: {0}",
+    "tray.tip.paused": "RenameTime hotkey paused ({0})",
+    "tray.open": "Open settings…",
+    "tray.toggle": "Enable hotkey",
+    "tray.autostart": "Start with Windows",
+    "tray.hotkey": "Hotkey: {0}",
+    "tray.quit": "Quit background",
+    "hk.cli.paused": "Global hotkey background is running (hotkey paused): PID {0}",
+    "hk.status.paused.tray": "Background: running (PID {0}, hotkey paused from tray)",
     "basic.source": "Date source",
     "src.created": "Created date",
     "src.modified": "Modified date",
@@ -504,6 +524,7 @@ JA = {
                 "・エクスプローラーでファイル／フォルダーを選んでホットキー：現在の設定で日付を直接追加（ウィンドウなしで実行）\n"
                 "・他のアプリで文字入力中にホットキー：カーソル位置に今日の日付を挿入（上の「日付形式」で生成、時刻なし）\n"
                 "・エクスプローラーのアドレスバーや名前変更欄でも同じく日付を挿入\n"
+                "トレイ：有効にすると通知領域にアイコンが表示され、右クリックで設定を開く／ホットキーの一時停止・有効化／自動起動の切替／常駐の終了ができます（左クリックでも設定を開けます）。\n"
                 "補足：常駐プロセスは画面ライブラリを読み込まず、アイドル時の CPU 使用率は 0 です。管理者として実行中のウィンドウにはキー入力が届かない場合があります。",
     "hk.status.run": "常駐状態：実行中（PID {0}）",
     "hk.status.run.auto": "常駐状態：実行中（PID {0}、自動起動あり）",
@@ -515,6 +536,15 @@ JA = {
     "hk.cli.stopped": "グローバルホットキー常駐：停止中",
     "hk.cli.started": "グローバルホットキー常駐を開始しました：{0}",
     "hk.cli.stopped.ok": "グローバルホットキー常駐を停止しました",
+    "tray.tip": "RenameTime グローバルホットキー：{0}",
+    "tray.tip.paused": "RenameTime ホットキー一時停止中（{0}）",
+    "tray.open": "設定を開く…",
+    "tray.toggle": "ホットキーを有効にする",
+    "tray.autostart": "Windows 起動時に自動開始",
+    "tray.hotkey": "ホットキー：{0}",
+    "tray.quit": "常駐を終了",
+    "hk.cli.paused": "グローバルホットキー常駐：実行中（ホットキー一時停止中、PID {0}）",
+    "hk.status.paused.tray": "常駐状態：実行中（PID {0}、ホットキーはトレイで一時停止中）",
     "basic.source": "日付の参照元",
     "src.created": "作成日時",
     "src.modified": "更新日時",
@@ -702,6 +732,7 @@ RU = {
                 "· Выделите файлы/папки в Проводнике и нажмите клавишу — дата добавляется по текущим настройкам (без окна).\n"
                 "· Набирая текст в любой другой программе, нажмите клавишу — в позицию курсора вставляется сегодняшняя дата (по формату выше, без времени).\n"
                 "· В адресной строке Проводника или поле переименования также вставляется дата.\n"
+                "Трей: после включения в области уведомлений появляется значок; правый щелчок открывает настройки, позволяет приостановить/включить сочетание, переключить автозапуск или закрыть фоновый режим (левый щелчок тоже открывает настройки).\n"
                 "Примечание: фоновый процесс не загружает библиотеку интерфейса и в простое потребляет 0% CPU; окна, запущенные от имени администратора, могут не получать смоделированные нажатия.",
     "hk.status.run": "Фон: работает (PID {0})",
     "hk.status.run.auto": "Фон: работает (PID {0}, автозапуск включён)",
@@ -713,6 +744,15 @@ RU = {
     "hk.cli.stopped": "Фоновая горячая клавиша не запущена",
     "hk.cli.started": "Фоновая горячая клавиша запущена: {0}",
     "hk.cli.stopped.ok": "Фоновая горячая клавиша остановлена",
+    "tray.tip": "RenameTime горячая клавиша: {0}",
+    "tray.tip.paused": "RenameTime горячая клавиша приостановлена ({0})",
+    "tray.open": "Открыть настройки…",
+    "tray.toggle": "Включить горячую клавишу",
+    "tray.autostart": "Запуск с Windows",
+    "tray.hotkey": "Сочетание: {0}",
+    "tray.quit": "Закрыть фоновый режим",
+    "hk.cli.paused": "Фоновая горячая клавиша работает (сочетание приостановлено): PID {0}",
+    "hk.status.paused.tray": "Фон: работает (PID {0}, сочетание приостановлено из трея)",
     "basic.source": "Источник даты",
     "src.created": "Дата создания",
     "src.modified": "Дата изменения",

@@ -4,7 +4,7 @@
 
 后台常驻进程（RenameTime.exe --hotkey）只用到这里的东西：
   * parse_hotkey / format_hotkey  —— "Ctrl+Alt+D" 与 (修饰键, 虚拟键) 互转
-  * run_loop                      —— RegisterHotKey + 线程消息循环（无窗口、无托盘）
+  * run_loop                      —— RegisterHotKey + 线程消息循环（可选挂接托盘图标，见 tray.py）
   * foreground_info               —— 当前前台窗口及其焦点控件类名
   * selected_paths(hwnd)          —— 通过 Shell.Application 取资源管理器选中项
   * type_text(text)               —— SendInput(KEYEVENTF_UNICODE) 在光标处输入文本
@@ -582,10 +582,103 @@ def trim_working_set():
         pass
 
 
-def run_loop(hotkey, on_trigger, pid_path=None, log=None):
+def _write_state(path, active):
+    """原子写入快捷键启停状态（hotkey.state：1=已注册，0=已暂停）。"""
+    if not path:
+        return
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="ascii") as f:
+            f.write("1\n" if active else "0\n")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def read_state(path):
+    """读 hotkey.state：True=已注册，False=已暂停，None=缺失/不可读。"""
+    if not path:
+        return None
+    try:
+        with open(path, "r", encoding="ascii") as f:
+            s = f.readline().strip()
+        if s == "1":
+            return True
+        if s == "0":
+            return False
+    except OSError:
+        pass
+    return None
+
+
+def _remove_state(path):
+    if not path:
+        return
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+class _LoopControl:
+    """消息循环内的快捷键控制器：供托盘菜单回调动态暂停/恢复快捷键。"""
+
+    def __init__(self, mods, vk, u32, log, state_path=None):
+        self.mods = mods
+        self.vk = vk
+        self._u32 = u32
+        self._log = log
+        self._state_path = state_path
+        self._registered = False
+        self._quit = False
+
+    @property
+    def registered(self):
+        return self._registered
+
+    @property
+    def hotkey_text(self):
+        try:
+            return format_hotkey(self.mods, self.vk)
+        except ValueError:
+            return ""
+
+    @property
+    def quit_requested(self):
+        return self._quit
+
+    def register(self):
+        if self._registered:
+            return True
+        ctypes.set_last_error(0)
+        if not self._u32.RegisterHotKey(None, HOTKEY_ID, self.mods | MOD_NOREPEAT, self.vk):
+            err = ctypes.get_last_error()
+            self._log("RegisterHotKey 失败（%s）err=%d" % (self.hotkey_text, err))
+            return False
+        self._registered = True
+        _write_state(self._state_path, True)
+        return True
+
+    def unregister(self):
+        if not self._registered:
+            return
+        try:
+            self._u32.UnregisterHotKey(None, HOTKEY_ID)
+        except Exception:
+            pass
+        self._registered = False
+        _write_state(self._state_path, False)
+
+    def quit(self):
+        self._quit = True
+
+
+def run_loop(hotkey, on_trigger, pid_path=None, log=None, tray=None, state_path=None):
     """注册全局快捷键并阻塞在消息循环里，每次按下调用 on_trigger()。
 
-    返回 RC_* 退出码。单实例（命名互斥量）；结束后清理 pid 文件。
+    tray 可选：提供 create()/refresh()/destroy() 的托盘图标对象（见 tray.py），
+    其窗口消息由本循环的 PeekMessage/DispatchMessage 派发，不额外开线程。
+    返回 RC_* 退出码。单实例（命名互斥量）；结束后清理 pid 与状态文件。
     """
     def _log(msg):
         if log is not None:
@@ -641,22 +734,26 @@ def run_loop(hotkey, on_trigger, pid_path=None, log=None):
         return RC_ALREADY
 
     hstop = None
-    registered = False
+    control = None
     try:
         hstop = k32.CreateEventW(None, True, False, stop_event_name)
         if hstop:
             k32.ResetEvent(hstop)
 
-        k32.SetLastError(0)
-        if not u32.RegisterHotKey(None, HOTKEY_ID, mods | MOD_NOREPEAT, vk):
-            err = ctypes.get_last_error()
-            _log("RegisterHotKey 失败（%s）err=%d" % (hotkey, err))
+        control = _LoopControl(mods, vk, u32, _log, state_path)
+        if not control.register():
             return RC_CONFLICT
-        registered = True
 
-        # 先创建线程消息队列，再写 pid 文件：外部看到 pid 文件时快捷键已可用
+        # 先创建线程消息队列，再建托盘图标，最后写 pid 文件：
+        # 外部看到 pid 文件时快捷键与托盘图标都已就绪
         msg = wt.MSG()
         u32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)
+        if tray is not None:
+            try:
+                if not tray.create(control):
+                    _log("托盘图标创建失败（仅影响托盘菜单，快捷键仍可用）")
+            except Exception as e:
+                _log("托盘图标创建失败: %r" % (e,))
         _write_pid(pid_path)
         _log("常驻启动 pid=%d 快捷键=%s" % (os.getpid(), format_hotkey(mods, vk)))
 
@@ -670,6 +767,9 @@ def run_loop(hotkey, on_trigger, pid_path=None, log=None):
         running = True
         while running:
             while True:
+                if control.quit_requested:
+                    running = False
+                    break
                 r = u32.PeekMessageW(ctypes.byref(msg), None, 0, 0, PM_REMOVE)
                 if not r:
                     break
@@ -687,7 +787,7 @@ def run_loop(hotkey, on_trigger, pid_path=None, log=None):
                 else:
                     u32.TranslateMessage(ctypes.byref(msg))
                     u32.DispatchMessageW(ctypes.byref(msg))
-            if not running:
+            if not running or control.quit_requested:
                 break
             if hstop and k32.WaitForSingleObject(hstop, 0) == WAIT_OBJECT_0:
                 break
@@ -709,9 +809,20 @@ def run_loop(hotkey, on_trigger, pid_path=None, log=None):
                     u32.DispatchMessageW(ctypes.byref(msg))
         return RC_OK
     finally:
-        if registered:
-            u32.UnregisterHotKey(None, HOTKEY_ID)
+        if tray is not None:
+            try:
+                tray.destroy()
+            except Exception:
+                pass
+        if control is not None:
+            control.unregister()
+        else:
+            try:
+                u32.UnregisterHotKey(None, HOTKEY_ID)
+            except Exception:
+                pass
         _remove_own_pid(pid_path)
+        _remove_state(state_path)
         if hstop:
             k32.CloseHandle(hstop)
         k32.ReleaseMutex(hmutex)

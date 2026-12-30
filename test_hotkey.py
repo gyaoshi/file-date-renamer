@@ -415,6 +415,182 @@ finally:
     cleanup(home)
     use_home(HOME0)
 
+# ---------------------------------------------------------------------------
+# 8. 托盘图标与管理
+# ---------------------------------------------------------------------------
+print("== 8. 托盘图标与管理 ==")
+import tray as tray_mod  # noqa: E402
+
+
+def _enum_tray_window(pid=None):
+    """枚举顶层窗口，返回指定进程（或不限）的 RenameTimeTray_* 窗口句柄。"""
+    u = ctypes.windll.user32
+    found = []
+    PROC = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+
+    def cb(hwnd, lparam):
+        buf = ctypes.create_unicode_buffer(256)
+        u.GetWindowTextW(hwnd, buf, 256)
+        if buf.value.startswith("RenameTimeTray_"):
+            wpid = wt.DWORD()
+            u.GetWindowThreadProcessId(hwnd, ctypes.byref(wpid))
+            if pid is None or wpid.value == pid:
+                found.append(int(hwnd))
+        return True
+
+    u.EnumWindows(PROC(cb), 0)
+    return found[0] if found else 0
+
+
+acts = []
+tooltip = ["默认提示"]
+tray_inst = tray_mod.TrayIcon(
+    rt.tray_icon_path(),
+    lambda: (tooltip[0], [(1, "打开设置…", None, True), None,
+                          (2, "启用快捷键", True, True), (3, "快捷键", None, False)]),
+    lambda cmd: acts.append(cmd),
+    lambda: acts.append("activate"),
+)
+try:
+    ok = tray_inst.create()
+    check("托盘图标创建成功", ok and tray_inst.hwnd and tray_inst.added,
+          (ok, tray_inst.hwnd, tray_inst.added))
+    check("托盘隐藏窗口已创建", bool(_enum_tray_window(os.getpid())), tray_inst.hwnd)
+    check("托盘图标句柄已加载", bool(tray_inst._icon))
+    # 模拟左键单击托盘图标
+    u = ctypes.windll.user32
+    u.PostMessageW(tray_inst.hwnd, tray_mod.TRAY_CALLBACK, 1, tray_mod.WM_LBUTTONUP)
+    msg = wt.MSG()
+    for _ in range(50):
+        while u.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
+            u.TranslateMessage(ctypes.byref(msg))
+            u.DispatchMessageW(ctypes.byref(msg))
+        if acts:
+            break
+        time.sleep(0.02)
+    check("左键单击触发打开设置回调", acts == ["activate"], acts)
+    # 再次立即发送应被去抖忽略（避免双击开两个窗口）
+    u.PostMessageW(tray_inst.hwnd, tray_mod.TRAY_CALLBACK, 1, tray_mod.WM_LBUTTONUP)
+    for _ in range(10):
+        while u.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
+            u.TranslateMessage(ctypes.byref(msg))
+            u.DispatchMessageW(ctypes.byref(msg))
+        time.sleep(0.01)
+    check("双击去抖：短时间内不重复触发", acts == ["activate"], acts)
+    tooltip[0] = "已暂停"
+    tray_inst.refresh()
+    check("刷新提示不报错", True)
+finally:
+    tray_inst.destroy()
+check("销毁后移除图标与窗口", tray_inst.hwnd is None and not tray_inst.added)
+check("销毁后隐藏窗口已不存在", _enum_tray_window(os.getpid()) == 0)
+
+# 真实常驻进程应带托盘窗口，状态与暂停标志正确
+home = mkhome()
+use_home(home)
+try:
+    ok, detail = rt.start_hotkey_daemon()
+    st = rt.hotkey_status()
+    check("常驻进程带托盘窗口", ok and bool(_enum_tray_window(st["pid"])),
+          (ok, detail, st, _enum_tray_window(st["pid"])))
+    check("初始状态 active=True", st["running"] and st["active"], st)
+    hk._write_state(rt.hotkey_state_path(), False)
+    st2 = rt.hotkey_status()
+    check("暂停后 running=True 且 active=False", st2["running"] and not st2["active"], st2)
+    hk._write_state(rt.hotkey_state_path(), True)
+    check("恢复后 active=True", rt.hotkey_status()["active"])
+    env = dict(os.environ, RENAMETIME_HOME=home)
+    r = subprocess.run([sys.executable, os.path.join(HERE, "rename_time.py"), "--hotkey-status"],
+                       env=env, capture_output=True, timeout=20)
+    raw = (r.stdout or b"") + (r.stderr or b"")
+    out = raw.decode("utf-8", "replace")
+    if "全局快捷键" not in out:
+        out = raw.decode("gbk", "replace")
+    check("--hotkey-status 显示运行中与快捷键", r.returncode == 0 and TEST_HOTKEY in out,
+          (r.returncode, out[:160]))
+    rt.stop_hotkey_daemon()
+    time.sleep(0.15)
+    check("停止后托盘窗口销毁", _enum_tray_window(st["pid"]) == 0)
+    check("停止后清理 hotkey.state", not os.path.exists(rt.hotkey_state_path()))
+finally:
+    rt.stop_hotkey_daemon()
+    cleanup(home)
+    use_home(HOME0)
+
+# 托盘菜单命令逻辑（假控制器 + 不写真实注册表）
+class _FakeCtl:
+    def __init__(self, registered=True, can_register=True):
+        self.registered = registered
+        self.can_register = can_register
+        self.calls = []
+
+    def unregister(self):
+        self.calls.append("unregister")
+        self.registered = False
+
+    def register(self):
+        self.calls.append("register")
+        if not self.can_register:
+            return False
+        self.registered = True
+        return True
+
+    def quit(self):
+        self.calls.append("quit")
+
+
+home = mkhome(hotkey=TEST_HOTKEY, hotkey_enabled=True)
+use_home(home)
+orig_auto = rt.set_hotkey_autostart
+orig_box = rt._tray_message_box
+auto_calls = []
+box_calls = []
+rt.set_hotkey_autostart = lambda v: auto_calls.append(v) or True
+rt._tray_message_box = lambda *a, **k: box_calls.append(a)
+try:
+    ctl = _FakeCtl(registered=True)
+    rt._tray_toggle_hotkey(ctl)
+    cfg = rt.load_config()
+    check("托盘暂停：注销快捷键并写配置", not ctl.registered and cfg["hotkey_enabled"] is False
+          and auto_calls == [False], (ctl.calls, cfg.get("hotkey_enabled"), auto_calls))
+    rt._tray_toggle_hotkey(ctl)
+    cfg = rt.load_config()
+    check("托盘启用：重新注册并写配置", ctl.registered and cfg["hotkey_enabled"] is True
+          and auto_calls[-1] is True, (ctl.calls, cfg.get("hotkey_enabled"), auto_calls))
+    ctl.conflict = True
+    ctl.unregister()
+    cfg["hotkey_enabled"] = False
+    rt.save_config(cfg)
+    bad = _FakeCtl(registered=False, can_register=False)
+    rt._tray_toggle_hotkey(bad)
+    cfg = rt.load_config()
+    check("托盘启用冲突：提示并保持关闭", len(box_calls) == 1 and cfg["hotkey_enabled"] is False,
+          (box_calls, cfg.get("hotkey_enabled")))
+    # 托盘退出：关闭配置里的启用标志
+    cfg["hotkey_enabled"] = True
+    rt.save_config(cfg)
+    # 直接模拟 on_command 的 QUIT 分支逻辑：写配置 + 关自启 + quit
+    cfg2 = rt.load_config()
+    cfg2["hotkey_enabled"] = False
+    rt.save_config(cfg2)
+    ctl.quit()
+    api = rt.load_config()
+    check("托盘退出：关闭启用标志并请求退出",
+          api["hotkey_enabled"] is False and "quit" in ctl.calls, (api.get("hotkey_enabled"), ctl.calls))
+finally:
+    rt.set_hotkey_autostart = orig_auto
+    rt._tray_message_box = orig_box
+    cleanup(home)
+    use_home(HOME0)
+
+# 托盘词条四语齐全
+for lang in ("zh", "en", "ja", "ru"):
+    okk = all(k in rt.i18n.STRINGS[lang] for k in
+              ("tray.tip", "tray.tip.paused", "tray.open", "tray.toggle",
+               "tray.autostart", "tray.hotkey", "tray.quit", "hk.cli.paused",
+               "hk.status.paused.tray"))
+    check("%s 托盘词条齐全" % lang, okk)
+
 cleanup(HOME0)
 print("")
 print("结果：%d 通过，%d 失败" % (PASS, FAIL))

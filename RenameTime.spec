@@ -1,6 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 #
 # 唯一打包配置（onedir 文件夹版，产出 RenameTime.zip，直接加载无需自解压）
+# app_icon.ico 随包附带：托盘图标在运行时用 LoadImageW 加载它（exe 内嵌图标作回退）
 #
 # excludes 每项都经源码核实为「零引用」：
 #   hashlib/_hashlib -> 连带 libcrypto-3-x64.dll (7.6MB)，本程序不联网
@@ -16,7 +17,7 @@ a = Analysis(
     ['D:/project/renameTime/rename_time.py'],
     pathex=[],
     binaries=[],
-    datas=[],
+    datas=[('D:/project/renameTime/app_icon.ico', '.')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
