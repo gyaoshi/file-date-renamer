@@ -15,15 +15,31 @@ Files and folders can be mixed, and a multi-selection is handled as a single bat
 
 Grab it from **[Releases](../../releases)** (Windows 10/11, no Python needed).
 Unzip `RenameTime.zip`, then double-click `install.bat` once (or run `RenameTime.exe --register`)
-to register the context menu; double-click `uninstall.bat` to remove it.
+to register the context menu; double-click `uninstall.bat` to remove it and stop the hotkey background.
 
 | File | Size | Notes |
 |---|---|---|
-| `RenameTime.zip` | 12.7 MB | **The only package.** Unpacks to a `RenameTime` folder (`RenameTime.exe`, `_internal`, `relay.vbs`, `install.bat`, `uninstall.bat`). **Keep the whole folder together** — copying only the exe will not work |
+| `RenameTime.zip` | 12.8 MB | **The only package.** Unpacks to a `RenameTime` folder (`RenameTime.exe`, `_internal`, `relay.vbs`, `install.bat`, `uninstall.bat`). **Keep the whole folder together** — copying only the exe will not work |
 
 > There is only one form of the program: unzip and run, no installer, loaded directly from the
 > folder (no self-extraction on launch). Multi-selection is relayed by `relay.vbs` so the main
 > app always runs as a single process.
+
+## What's new in v1.5 — global hotkey (background resident, default Ctrl+Alt+D)
+
+No need to open the context menu any more: a tiny background process stays ready and does the job on a single key press.
+
+| Situation | Pressing `Ctrl+Alt+D` |
+|---|---|
+| Files/folders selected in Explorer | Adds the date and renames immediately using the current settings (same rules as the context menu, silent, no window; undoable on the Undo tab) |
+| Typing in any other program | Inserts today's date at the cursor (formatted by "Date format", without time; also works in Explorer's address bar and rename box) |
+
+- Open Settings → **Hotkey** tab, tick the checkbox and save. Click the hotkey box and press a new combination to change it (must include Ctrl or Alt); Reset returns to `Ctrl+Alt+D`.
+- Enabling registers auto-start for the current user (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`). Untick and save, or run `uninstall.bat` (removes the context menu and stops the background process) to turn it off.
+- **Tiny**: the background process never loads the GUI library, runs a single thread and uses 0% CPU when idle; measured on the packaged build: ~0.5 s to start, ~1.7 MB working set idle (~6 MB after one trigger, ~16 MB private).
+- If the combination is taken by another program, saving reports it and asks for another one; windows running as administrator (elevated) may not receive simulated keystrokes.
+- Command line: `RenameTime.exe --hotkey-start` / `--hotkey-stop` / `--hotkey-status`.
+- New `test_hotkey.py` (59 assertions, including a real keypress → Chinese date typed into a text box end-to-end test); all 202 test assertions pass.
 
 ## v1.4.1 fix: occasional missed rename on rapid consecutive right-clicks, plus faster startup
 
@@ -179,9 +195,12 @@ arguments it received on every invocation.
 You can also double-click `RenameTime.exe`, open the **Context menu** tab and click
 **Register to context menu**.
 
+For the **global hotkey**: open Settings → **Hotkey** tab, tick "Enable global hotkey" and save (default `Ctrl+Alt+D`, customizable; starts with Windows).
+
 > Registration writes to the per-user registry (`HKCU\Software\Classes`) — **no administrator
-> rights needed**. To uninstall, double-click `uninstall.bat` (same as `RenameTime.exe --unregister`),
-> or click "Remove from context menu" in the settings, then delete the whole `RenameTime` folder. Re-register after moving the folder (the registry stores the
+> rights needed**. To uninstall, double-click `uninstall.bat` (removes the context menu, stops the
+> hotkey background process and its auto-start), or click "Remove from context menu" in the settings,
+> then delete the whole `RenameTime` folder. Re-register after moving the folder (the registry stores the
 > absolute path of `relay.vbs`).
 
 ## 2. Options
@@ -210,6 +229,15 @@ You can also double-click `RenameTime.exe`, open the **Context menu** tab and cl
 | Hidden files | Whether to process hidden/system files (skipped by default) |
 | Sequence | Append `_001`, `_002`… after the date (digits and separator configurable) |
 | Excluded extensions | e.g. `.lnk, .tmp` — matching files are left alone |
+
+### Global hotkey (new in v1.5)
+On the **Hotkey** tab:
+
+- Tick "Enable global hotkey" and save; a background process starts and auto-start with Windows is registered.
+- Click the hotkey box and press the combination you want (must include Ctrl or Alt, e.g. `Ctrl+Alt+D`); Reset returns to the default.
+- What it does: with files/folders selected in Explorer, silently renames them using the current settings (no result window, but recorded in undo history); while typing in any other program, inserts today's date at the cursor (using the date format above, without time).
+- The page shows whether the background process is running (with PID) and whether auto-start is on; if the combination is taken, saving asks you to choose another.
+- The background process never loads the GUI library and uses 0% CPU when idle; windows running as administrator may not receive simulated keystrokes.
 
 ### Interface language (new in v1.1)
 
@@ -261,14 +289,18 @@ Useful strftime codes: `%Y` year (4 digits), `%y` year (2 digits), `%m` month, `
 ```bat
 RenameTime.exe                  open the settings window
 install.bat                     register the context menu (same as RenameTime.exe --register)
-uninstall.bat                   remove the context menu (same as RenameTime.exe --unregister)
+uninstall.bat                   remove the context menu and stop the hotkey background (= --unregister + --hotkey-stop)
 RenameTime.exe --register       register the context menu
 RenameTime.exe --unregister     remove the context menu
 RenameTime.exe --status         show the registration status
 RenameTime.exe --undo           undo the most recent batch
+RenameTime.exe --hotkey-start   enable the global hotkey background (and auto-start with Windows)
+RenameTime.exe --hotkey-stop    stop the hotkey background and remove auto-start
+RenameTime.exe --hotkey-status  show the hotkey background status
 rem internal:
 RenameTime.exe --run FILE...    run one batch directly (CLI / drag-and-drop testing)
 RenameTime.exe --drain          collect the relay.vbs queue and run (what the context menu uses)
+RenameTime.exe --hotkey         run the global hotkey listener in the background (used by auto-start)
 ```
 
 Dropping files/folders onto `RenameTime.exe` opens the preview window.
@@ -321,15 +353,17 @@ A: The program calls the `\\?\` long-path API internally, so those work fine.
 | File | Description |
 |---|---|
 | `rename_time.py` | Full source (Python + wxPython) |
-| `i18n.py` | i18n string tables (129 entries × 4 languages) |
+| `hotkey.py` | Global hotkey low-level module (pure ctypes: RegisterHotKey, Explorer selection via Shell.Application, SendInput text, background message loop; no wx) |
+| `i18n.py` | i18n string tables (146 entries × 4 languages) |
 | `relay.vbs` | Context-menu relay script (shipped next to the exe; per-item lightweight script, one main process) |
 | `install.bat` | One-click context-menu registration (included in the zip) |
-| `uninstall.bat` | One-click context-menu removal (included in the zip) |
+| `uninstall.bat` | One-click context-menu removal and stop the hotkey background (included in the zip) |
 | `RenameTime/` | Prebuilt program folder (see [Releases](../../releases)): `RenameTime.exe` + `_internal` + `relay.vbs` + `install.bat` + `uninstall.bat` |
 | `test_i18n.py` | i18n module self-test (key alignment, placeholders, fallback — 19 assertions) |
 | `test_engine.py` | Rename engine self-test (26 assertions) |
 | `test_queue.py` | Batch queue regression test (bad-line tolerance, concurrent append, stale lock recovery — 18 assertions) |
 | `test_relay.py` | relay.vbs + `--drain` end-to-end test (12 files at once → one main process, etc. — 17 assertions) |
+| `test_hotkey.py` | Global hotkey tests (parsing, daemon lifecycle, real keypress typing a date, rename logic, settings page, CLI — 59 assertions) |
 | `cli_smoke_test.py` | End-to-end exe command-line test (9 assertions) |
 | `shellexec_probe.py` | Real context-menu invocation check via ShellExecuteW + multi-process merging (7 assertions) |
 | `gui_smoke_test.py` | GUI smoke test (four languages, live language switch, undo page — 39 assertions) |
@@ -368,6 +402,7 @@ Running all tests:
 python test_i18n.py
 python test_engine.py
 python test_queue.py
+python test_hotkey.py        :: requires wxPython (starts the hotkey background and sends a real keypress)
 python gui_smoke_test.py     :: requires wxPython
 python cli_smoke_test.py     :: requires the built exe
 python test_relay.py         :: requires the built exe + relay.vbs

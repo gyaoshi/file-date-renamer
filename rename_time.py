@@ -48,9 +48,10 @@ import sys
 import time
 
 import i18n
+import hotkey as hk
 
 APP_NAME = "RenameTime"
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.5.0"
 VERB_KEY_NAME = "RenameTime"            # 注册表 verb 键名（保持 ASCII）
 MAX_HISTORY = 50
 
@@ -89,6 +90,9 @@ DEFAULT_CONFIG = {
     # 右键菜单
     "verb_text": "",                    # 菜单显示文字（留空则跟随界面语言）
     "register_background": False,       # 是否注册「文件夹空白处」右键
+    # 全局快捷键
+    "hotkey": hk.DEFAULT_HOTKEY,        # 全局快捷键，如 Ctrl+Alt+D
+    "hotkey_enabled": False,            # 是否启用后台常驻（同时写入开机自启动）
     # 语言
     "language": i18n.DEFAULT_LANG,      # 界面语言 zh / en / ja / ru
 }
@@ -639,6 +643,8 @@ def _validate(cfg):
         cfg["language"] = i18n.DEFAULT_LANG
     if cfg.get("verb_text") is None:
         cfg["verb_text"] = ""
+    cfg["hotkey"] = hk.normalize_hotkey(cfg.get("hotkey"))
+    cfg["hotkey_enabled"] = bool(cfg.get("hotkey_enabled"))
     try:
         cfg["seq_digits"] = max(1, min(6, int(cfg.get("seq_digits", 3))))
     except Exception:
@@ -1229,11 +1235,246 @@ def registration_status():
 
 
 # ---------------------------------------------------------------------------
+# 全局快捷键（后台常驻进程管理）
+# ---------------------------------------------------------------------------
+
+HOTKEY_RUN_SUBKEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+HOTKEY_RUN_NAME = "RenameTimeHotkey"
+
+
+def hotkey_pid_path():
+    return os.path.join(app_dir(), "hotkey.pid")
+
+
+def hotkey_status():
+    """查询快捷键后台常驻状态：{"running": bool, "pid": int}。"""
+    pid = hk.read_pid(hotkey_pid_path())
+    running = pid > 0 and hk.process_alive(pid)
+    return {"running": running, "pid": pid if running else 0}
+
+
+def hotkey_command_line():
+    """写入 HKCU\\...\\Run 的开机自启动命令行。"""
+    if getattr(sys, "frozen", False):
+        return '"%s" --hotkey' % os.path.abspath(sys.executable)
+    pyw = os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "pythonw.exe")
+    if not os.path.exists(pyw):
+        pyw = os.path.abspath(sys.executable)
+    return '"%s" "%s" --hotkey' % (pyw, os.path.abspath(__file__))
+
+
+def hotkey_autostart_enabled():
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, HOTKEY_RUN_SUBKEY) as k:
+            v, _t = winreg.QueryValueEx(k, HOTKEY_RUN_NAME)
+            return bool(v)
+    except OSError:
+        return False
+
+
+def set_hotkey_autostart(enabled):
+    import winreg
+    try:
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, HOTKEY_RUN_SUBKEY, 0,
+                                winreg.KEY_SET_VALUE) as k:
+            if enabled:
+                winreg.SetValueEx(k, HOTKEY_RUN_NAME, 0, winreg.REG_SZ,
+                                  hotkey_command_line())
+            else:
+                try:
+                    winreg.DeleteValue(k, HOTKEY_RUN_NAME)
+                except FileNotFoundError:
+                    pass
+        return True
+    except OSError:
+        return False
+
+
+def _hotkey_spawn_cmd():
+    if getattr(sys, "frozen", False):
+        return [os.path.abspath(sys.executable), "--hotkey"]
+    exe = sys.executable
+    pyw = os.path.join(os.path.dirname(os.path.abspath(exe)), "pythonw.exe")
+    if os.path.exists(pyw):
+        exe = pyw
+    return [exe, os.path.abspath(__file__), "--hotkey"]
+
+
+def _is_our_daemon(pid):
+    """尽量确认 pid 确实是我们的后台进程（防止陈旧 pid 文件误判）。"""
+    try:
+        import ctypes
+        import ctypes.wintypes as wt
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.OpenProcess.restype = wt.HANDLE
+        k32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+        k32.QueryFullProcessImageNameW.argtypes = [wt.HANDLE, wt.DWORD, wt.LPWSTR,
+                                                   ctypes.POINTER(wt.DWORD)]
+        k32.CloseHandle.argtypes = [wt.HANDLE]
+        h = k32.OpenProcess(0x1000, False, int(pid))
+        if not h:
+            return False
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            size = wt.DWORD(1024)
+            if not k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                return True
+            base = os.path.basename(buf.value).lower()
+            return base in ("renametime.exe", "python.exe", "pythonw.exe", "py.exe")
+        finally:
+            k32.CloseHandle(h)
+    except Exception:
+        return True
+
+
+def start_hotkey_daemon(timeout=5.0):
+    """启动全局快捷键后台常驻进程。返回 (ok, detail)。
+
+    detail: running（本来就在跑）/ started / conflict（快捷键被占用）/ failed / timeout
+    """
+    if hotkey_status()["running"]:
+        return True, "running"
+    try:
+        import subprocess
+        # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
+        flags = 0x00000008 | 0x00000200 | 0x08000000
+        proc = subprocess.Popen(_hotkey_spawn_cmd(), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                creationflags=flags, close_fds=True)
+    except Exception as e:
+        append_launch_log("  启动快捷键后台失败: %r" % (e,))
+        return False, "failed"
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        rc = proc.poll()
+        if rc is not None:
+            if rc == hk.RC_ALREADY and hotkey_status()["running"]:
+                return True, "running"
+            if rc == hk.RC_CONFLICT:
+                return False, "conflict"
+            return False, "failed"
+        if hotkey_status()["running"]:
+            return True, "started"
+        time.sleep(0.05)
+    return False, "timeout"
+
+
+def stop_hotkey_daemon(timeout=2.5):
+    """停止快捷键后台常驻进程（通过命名事件通知；超时返回 False）。"""
+    pid_path = hotkey_pid_path()
+    pid = hk.read_pid(pid_path)
+    if pid <= 0 or not hk.process_alive(pid) or not _is_our_daemon(pid):
+        try:
+            os.remove(pid_path)
+        except OSError:
+            pass
+        return True
+    hk.signal_stop()
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if not hk.process_alive(pid):
+            break
+        time.sleep(0.03)
+    still = hk.process_alive(pid)
+    if not still:
+        try:
+            if hk.read_pid(pid_path) == pid:
+                os.remove(pid_path)
+        except OSError:
+            pass
+    return not still
+
+
+def apply_hotkey_settings(cfg, old_hotkey=None):
+    """按配置同步后台常驻进程与开机自启动，返回 (ok, detail)。
+
+    old_hotkey 为改动前的快捷键：相同且已在运行时不重启进程，只确保开机自启。
+    """
+    enabled = bool(cfg.get("hotkey_enabled"))
+    hotkey = cfg.get("hotkey") or hk.DEFAULT_HOTKEY
+    if not enabled:
+        stop_hotkey_daemon()
+        set_hotkey_autostart(False)
+        return True, ""
+    st = hotkey_status()
+    if st["running"] and old_hotkey == hotkey:
+        set_hotkey_autostart(True)
+        return True, "running"
+    stop_hotkey_daemon()
+    ok, detail = start_hotkey_daemon()
+    if ok:
+        set_hotkey_autostart(True)
+        return True, detail
+    set_hotkey_autostart(False)
+    return False, detail
+
+
+def pause_hotkey_for_capture():
+    """设置界面录制快捷键前暂停后台进程，释放组合键给界面捕获。"""
+    if hotkey_status()["running"]:
+        stop_hotkey_daemon()
+        return True
+    return False
+
+
+def resume_hotkey_after_capture():
+    """录制焦点离开后按已保存配置恢复后台进程。"""
+    cfg = load_config()
+    if cfg.get("hotkey_enabled") and not hotkey_status()["running"]:
+        start_hotkey_daemon()
+
+
+def _hotkey_rename(paths, cfg):
+    plans = build_plans(collect_targets(paths, cfg), cfg)
+    return execute_plans(plans, cfg)
+
+
+def hotkey_action(cfg):
+    """执行一次快捷键动作，返回 (kind, payload)。
+
+    资源管理器聚焦且有选中项（且焦点不在文本输入框）→ 直接重命名；
+    其他情况（任意程序输入文字时）→ 在光标处输入当天日期。
+    """
+    fg, cls, focus_cls = hk.foreground_info()
+    if hk.is_explorer_window(cls) and not hk.is_text_focus(focus_cls):
+        paths = hk.selected_paths(fg)
+        if paths:
+            stats = _hotkey_rename(paths, cfg)
+            append_launch_log("  [hotkey] 重命名 %d 项：成功 %d / 跳过 %d / 失败 %d" % (
+                len(paths), stats["ok"], stats["skip"], stats["error"]))
+            return "rename", stats
+        append_launch_log("  [hotkey] 资源管理器无选中项，忽略")
+        return "none", None
+    text = datetime.datetime.now().strftime(cfg.get("date_format") or "%Y%m%d")
+    ok = hk.type_text(text)
+    append_launch_log("  [hotkey] 输入日期 %r ok=%s" % (text, ok))
+    return "text", text
+
+
+def _hotkey_main():
+    """--hotkey：后台常驻，监听全局快捷键。每次触发重新读配置保证即时生效。"""
+    cfg = load_config()
+    hotkey = cfg.get("hotkey") or hk.DEFAULT_HOTKEY
+
+    def trigger():
+        try:
+            hotkey_action(load_config())
+        except Exception:
+            import traceback
+            append_launch_log("  [hotkey] 处理出错：\n" + traceback.format_exc())
+
+    return hk.run_loop(hotkey, trigger, pid_path=hotkey_pid_path(),
+                       log=lambda m: append_launch_log("  [hotkey] " + m))
+
+
+# ---------------------------------------------------------------------------
 # GUI（wxPython）
 # ---------------------------------------------------------------------------
 
 wx = None
-_GUI_NAMES = frozenset(('_GREY', '_Page', 'BasicPage', 'AdvancedPage', 'MenuPage', 'UndoPage', 'AboutPage', 'SettingsFrame', '_FilesDropTarget', 'PreviewFrame', 'ResultDialog'))
+_GUI_TRIED = False
+_GUI_NAMES = frozenset(('_GREY', '_Page', 'BasicPage', 'AdvancedPage', 'MenuPage', 'HotkeyPage', 'UndoPage', 'AboutPage', 'SettingsFrame', '_FilesDropTarget', 'PreviewFrame', 'ResultDialog'))
 
 
 def _ensure_gui():
@@ -1242,9 +1483,10 @@ def _ensure_gui():
     右键直接改名（direct_mode 且不显示结果窗口）时完全不需要加载 wx，
     把 wx 的导入推迟到这里，可以让 --drain 快速退出。
     """
-    global wx, _GREY, _Page, BasicPage, AdvancedPage, MenuPage, UndoPage, AboutPage, SettingsFrame, _FilesDropTarget, PreviewFrame, ResultDialog
-    if wx is not None:
+    global wx, _GUI_TRIED, _GREY, _Page, BasicPage, AdvancedPage, MenuPage, HotkeyPage, UndoPage, AboutPage, SettingsFrame, _FilesDropTarget, PreviewFrame, ResultDialog
+    if _GUI_TRIED:
         return
+    _GUI_TRIED = True
     try:
         import wx
     except Exception:  # 无 GUI 环境时仅提供命令行能力
@@ -1609,6 +1851,130 @@ def _ensure_gui():
             dlg.ShowModal()
             dlg.Destroy()
 
+    # ----------------------------- 全局快捷键页 -----------------------------
+
+    class HotkeyPage(_Page):
+        def __init__(self, parent):
+            super().__init__(parent)
+            self.ctl = {}
+            self._paused = False
+            tr = i18n.tr
+            box = wx.BoxSizer(wx.VERTICAL)
+
+            sb = wx.StaticBox(self, label=tr("hk.box"))
+            sbs = wx.StaticBoxSizer(sb, wx.VERTICAL)
+            self.ctl["hotkey_enabled"] = wx.CheckBox(sb, label=tr("hk.enable"))
+            sbs.Add(self.ctl["hotkey_enabled"], 0, wx.ALL, 6)
+
+            row = wx.BoxSizer(wx.HORIZONTAL)
+            row.Add(wx.StaticText(sb, label=tr("hk.combo")), 0,
+                    wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+            self.ctl["hotkey"] = wx.TextCtrl(
+                sb, value=hk.DEFAULT_HOTKEY, size=(150, -1),
+                style=wx.TE_READONLY | wx.TE_CENTER)
+            self.ctl["hotkey"].SetToolTip(tr("hk.hint"))
+            row.Add(self.ctl["hotkey"], 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 8)
+            self.btn_reset = wx.Button(sb, label=tr("hk.reset"))
+            row.Add(self.btn_reset, 0, wx.ALIGN_CENTER_VERTICAL)
+            sbs.Add(row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 6)
+
+            hint = wx.StaticText(sb, label=tr("hk.hint"))
+            hint.SetForegroundColour(wx.Colour(*_GREY))
+            sbs.Add(hint, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 6)
+
+            self.status = wx.StaticText(sb, label="")
+            self.status.SetForegroundColour(wx.Colour(*_GREY))
+            sbs.Add(self.status, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 6)
+            box.Add(sbs, 0, wx.EXPAND | wx.ALL, 8)
+
+            usage = wx.StaticText(self, label=tr("hk.usage"))
+            usage.SetForegroundColour(wx.Colour(*_GREY))
+            box.Add(usage, 0, wx.EXPAND | wx.ALL, 10)
+            self.SetSizer(box)
+
+            self.ctl["hotkey"].Bind(wx.EVT_KEY_DOWN, self.on_key_down)
+            self.ctl["hotkey"].Bind(wx.EVT_SET_FOCUS, self.on_capture_focus)
+            self.ctl["hotkey"].Bind(wx.EVT_KILL_FOCUS, self.on_capture_blur)
+            self.btn_reset.Bind(wx.EVT_BUTTON, self.on_reset)
+
+        @staticmethod
+        def _key_name(keycode):
+            if 65 <= keycode <= 90:
+                return chr(keycode)
+            if 97 <= keycode <= 122:
+                return chr(keycode).upper()
+            if 48 <= keycode <= 57:
+                return chr(keycode)
+            if wx.WXK_F1 <= keycode <= wx.WXK_F24:
+                return "F%d" % (keycode - wx.WXK_F1 + 1)
+            return None
+
+        def apply_captured(self, keycode, ctrl, alt, shift):
+            """把捕获到的按键转成规范组合键写入输入框；不合法返回 False。"""
+            name = self._key_name(keycode)
+            if not name:
+                return False
+            parts = []
+            if ctrl:
+                parts.append("Ctrl")
+            if alt:
+                parts.append("Alt")
+            if shift:
+                parts.append("Shift")
+            parts.append(name)
+            try:
+                combo = hk.format_hotkey(*hk.parse_hotkey("+".join(parts)))
+            except ValueError:
+                return False
+            self.ctl["hotkey"].SetValue(combo)
+            return True
+
+        def on_key_down(self, event):
+            self.apply_captured(event.GetKeyCode(), event.ControlDown(),
+                                event.AltDown(), event.ShiftDown())
+
+        def on_reset(self, event):
+            self.ctl["hotkey"].SetValue(hk.DEFAULT_HOTKEY)
+
+        def on_capture_focus(self, event):
+            event.Skip()
+            try:
+                if pause_hotkey_for_capture():
+                    self._paused = True
+                    self.status.SetLabel(i18n.tr("hk.status.paused"))
+            except Exception:
+                pass
+
+        def on_capture_blur(self, event):
+            event.Skip()
+            try:
+                if self._paused:
+                    self._paused = False
+                    resume_hotkey_after_capture()
+                    self.refresh_status()
+            except Exception:
+                pass
+
+        def refresh_status(self):
+            st = hotkey_status()
+            if st["running"]:
+                if hotkey_autostart_enabled():
+                    txt = i18n.tr("hk.status.run.auto", st["pid"])
+                else:
+                    txt = i18n.tr("hk.status.run", st["pid"])
+            else:
+                txt = i18n.tr("hk.status.stop")
+            self.status.SetLabel(txt)
+
+        def load(self, cfg):
+            self.ctl["hotkey_enabled"].SetValue(bool(cfg.get("hotkey_enabled")))
+            self.ctl["hotkey"].SetValue(hk.normalize_hotkey(cfg.get("hotkey")))
+            self.refresh_status()
+
+        def collect(self, cfg):
+            cfg["hotkey_enabled"] = bool(self.ctl["hotkey_enabled"].GetValue())
+            cfg["hotkey"] = hk.normalize_hotkey(self.ctl["hotkey"].GetValue())
+
     # ----------------------------- 撤销页 -----------------------------
 
     class UndoPage(_Page):
@@ -1791,11 +2157,13 @@ def _ensure_gui():
             self.page_basic = BasicPage(self.nb)
             self.page_adv = AdvancedPage(self.nb)
             self.page_menu = MenuPage(self.nb, self.on_menu_change)
+            self.page_hotkey = HotkeyPage(self.nb)
             self.page_undo = UndoPage(self.nb)
             self.page_about = AboutPage(self.nb)
             self.nb.AddPage(self.page_basic, i18n.tr("tab.basic"))
             self.nb.AddPage(self.page_adv, i18n.tr("tab.advanced"))
             self.nb.AddPage(self.page_menu, i18n.tr("tab.menu"))
+            self.nb.AddPage(self.page_hotkey, i18n.tr("tab.hotkey"))
             self.nb.AddPage(self.page_undo, i18n.tr("tab.undo"))
             self.nb.AddPage(self.page_about, i18n.tr("tab.about"))
             outer.Add(self.nb, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
@@ -1824,7 +2192,7 @@ def _ensure_gui():
             # 支持把文件拖到窗口
             self.SetDropTarget(_FilesDropTarget(self))
             for page in (self.page_basic, self.page_adv, self.page_menu,
-                         self.page_undo, self.page_about):
+                         self.page_hotkey, self.page_undo, self.page_about):
                 page.SetDropTarget(_FilesDropTarget(self))
 
             self.load_pages(self.cfg)
@@ -1876,7 +2244,7 @@ def _ensure_gui():
 
         def load_pages(self, cfg):
             for page in (self.page_basic, self.page_adv, self.page_menu,
-                         self.page_undo, self.page_about):
+                         self.page_hotkey, self.page_undo, self.page_about):
                 page.load(cfg)
             self.page_basic.refresh_sample()
 
@@ -1884,32 +2252,48 @@ def _ensure_gui():
             cfg = dict(self.cfg)
             cfg["language"] = i18n.get_lang()
             for page in (self.page_basic, self.page_adv, self.page_menu,
-                         self.page_undo, self.page_about):
+                         self.page_hotkey, self.page_undo, self.page_about):
                 page.collect(cfg)
             _validate(cfg)
             return cfg
 
         def on_save(self, event):
+            old = dict(self.cfg)
             self.cfg = self.collect()
             save_config(self.cfg)
             self.page_basic.refresh_sample()
-            wx.MessageBox(i18n.tr("msg.saved"), i18n.tr("msg.tip"))
+            msg = i18n.tr("msg.saved")
+            if old.get("hotkey_enabled") or self.cfg.get("hotkey_enabled"):
+                ok, detail = apply_hotkey_settings(self.cfg, old.get("hotkey"))
+                self.page_hotkey.refresh_status()
+                if not ok:
+                    msg += "\n\n" + (
+                        i18n.tr("hk.err.conflict", self.cfg.get("hotkey"))
+                        if detail == "conflict" else i18n.tr("hk.err.fail"))
+            wx.MessageBox(msg, i18n.tr("msg.tip"))
 
         def on_default(self, event):
+            prev = dict(self.cfg)
             self.cfg = dict(DEFAULT_CONFIG)
             self.cfg["language"] = i18n.get_lang()
             i18n.set_lang(self.cfg["language"])
             self.load_pages(self.cfg)
             self.page_basic.refresh_sample()
             save_config(self.cfg)
+            if prev.get("hotkey_enabled"):
+                apply_hotkey_settings(self.cfg, prev.get("hotkey"))
+                self.page_hotkey.refresh_status()
 
         def on_menu_change(self):
             self.cfg = self.collect()
             save_config(self.cfg)
 
         def on_close(self, event):
+            old = dict(self.cfg)
             self.cfg = self.collect()
             save_config(self.cfg)
+            if old.get("hotkey_enabled") or self.cfg.get("hotkey_enabled"):
+                apply_hotkey_settings(self.cfg, old.get("hotkey"))
             event.Skip()
 
         def open_preview(self, paths):
@@ -2295,7 +2679,41 @@ def main(argv=None):
     parser.add_argument("--unregister", action="store_true", help="注销右键菜单")
     parser.add_argument("--status", action="store_true", help="查看右键菜单注册状态")
     parser.add_argument("--undo", action="store_true", help="撤销最近一批重命名")
+    parser.add_argument("--hotkey", action="store_true", help="后台常驻，监听全局快捷键（内部使用）")
+    parser.add_argument("--hotkey-start", action="store_true", help="启用全局快捷键后台常驻并开机自启")
+    parser.add_argument("--hotkey-stop", action="store_true", help="停止全局快捷键后台常驻")
+    parser.add_argument("--hotkey-status", action="store_true", help="查看全局快捷键后台状态")
     args = parser.parse_args(argv)
+
+    if args.hotkey:
+        return _hotkey_main()
+    if args.hotkey_start:
+        cfg = load_config()
+        cfg["hotkey_enabled"] = True
+        save_config(cfg)
+        ok, detail = apply_hotkey_settings(cfg, None)
+        if ok:
+            print(i18n.tr("hk.cli.started", cfg.get("hotkey")))
+            return 0
+        print(i18n.tr("hk.err.conflict", cfg.get("hotkey"))
+              if detail == "conflict" else i18n.tr("hk.err.fail"))
+        return 1
+    if args.hotkey_stop:
+        cfg = load_config()
+        cfg["hotkey_enabled"] = False
+        save_config(cfg)
+        ok = stop_hotkey_daemon()
+        set_hotkey_autostart(False)
+        print(i18n.tr("hk.cli.stopped.ok") if ok else i18n.tr("hk.err.fail"))
+        return 0 if ok else 1
+    if args.hotkey_status:
+        st = hotkey_status()
+        cfg = load_config()
+        if st["running"]:
+            print(i18n.tr("hk.cli.running", st["pid"], cfg.get("hotkey")))
+        else:
+            print(i18n.tr("hk.cli.stopped"))
+        return 0
 
     if args.register:
         ok, msgs = register_context_menu()

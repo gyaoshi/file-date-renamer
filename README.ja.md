@@ -15,15 +15,31 @@
 
 **[Releases](../../releases)** からダウンロードしてください
 （Windows 10/11 用。Python のインストールは不要）。
-`RenameTime.zip` を解凍し、`install.bat` を一度ダブルクリック（または `RenameTime.exe --register`）すれば登録完了です。`uninstall.bat` をダブルクリックすると登録を解除できます。
+`RenameTime.zip` を解凍し、`install.bat` を一度ダブルクリック（または `RenameTime.exe --register`）すれば登録完了です。`uninstall.bat` をダブルクリックすると登録を解除し、ホットキー常駐も停止します。
 
 | ファイル | サイズ | 備考 |
 |---|---|---|
-| `RenameTime.zip` | 12.7 MB | **唯一の配布パッケージ**。解凍すると `RenameTime` フォルダ（`RenameTime.exe`、`_internal`、`relay.vbs`、`install.bat`、`uninstall.bat`）になります。**フォルダごと使ってください**（exe 単体では動作しません） |
+| `RenameTime.zip` | 12.8 MB | **唯一の配布パッケージ**。解凍すると `RenameTime` フォルダ（`RenameTime.exe`、`_internal`、`relay.vbs`、`install.bat`、`uninstall.bat`）になります。**フォルダごと使ってください**（exe 単体では動作しません） |
 
 > 配布形態はこの 1 つだけです。解凍してそのまま使え、インストール不要で、フォルダから直接
 > 読み込みます（起動時の自己解凍はありません）。複数選択時は `relay.vbs` が中継し、
 > メインプロセスは常に 1 つだけです。
+
+## v1.5 の新機能：グローバルホットキー（常駐・既定は Ctrl+Alt+D）
+
+右クリックメニューを開かなくても、小さな常駐プロセスが待機し、キーを 1 回押すだけで処理します。
+
+| 状況 | `Ctrl+Alt+D` を押すと |
+|---|---|
+| エクスプローラーでファイル／フォルダーを選択 | 現在の設定で日付を付けて即座に名前変更（右クリックと同じ規則、ウィンドウなし、元に戻すタブから取り消し可能） |
+| 他のアプリで文字入力中 | カーソル位置に今日の日付を挿入（「日付形式」で生成、時刻なし。エクスプローラーのアドレスバーや名前変更欄でも同様） |
+
+- 設定 → **「グローバルホットキー」** タブでチェックを入れて保存するだけ。入力欄をクリックして新しい組み合わせを押すと変更できます（Ctrl または Alt が必要）。【既定に戻す】で `Ctrl+Alt+D` に戻ります。
+- 有効にすると現在のユーザーの自動起動（`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`）に登録されます。無効にするにはチェックを外して保存するか、`uninstall.bat`（コンテキストメニュー削除＋常駐停止）を実行します。
+- **とても軽い**：常駐プロセスは画面ライブラリを読み込まず、シングルスレッド、アイドル時 CPU 0%。実測（ビルド版）：起動約 0.5 秒、アイドル時ワーキングセット約 1.7 MB（1 回実行後約 6 MB、プライベート約 16 MB）。
+- 他のソフトが同じ組み合わせを使用中の場合は保存時に通知して別の組み合わせを求めます。管理者として実行中のウィンドウ（UAC 昇格）にはキー入力が届かない場合があります。
+- コマンドライン：`RenameTime.exe --hotkey-start` / `--hotkey-stop` / `--hotkey-status`。
+- 新規 `test_hotkey.py`（59 項目。実際のキー押下 → テキスト欄に日本語形式の日付が入る端末間テストを含む）。全テスト 202 項目が通過。
 
 ## v1.4.1 修正：連続右クリック時の取りこぼしを修正＋さらなる高速化
 
@@ -179,8 +195,10 @@ PyInstaller はこのプログラムが絶対に使わないライブラリま�
 `RenameTime.exe` をダブルクリックして **「コンテキストメニュー」** タブの
 **「コンテキストメニューに登録」** からも登録できます。
 
+**グローバルホットキー**を使う場合は、設定 → **「グローバルホットキー」** タブで「グローバルホットキーを有効にする」にチェックを入れて保存してください（既定 `Ctrl+Alt+D`、変更可能、Windows 起動時に自動開始）。
+
 > 登録は現在のユーザーのレジストリ（`HKCU\Software\Classes`）に書き込むため、
-> **管理者権限は不要**です。アンインストールは `uninstall.bat` をダブルクリック（`RenameTime.exe --unregister` と同じ）
+> **管理者権限は不要**です。アンインストールは `uninstall.bat` をダブルクリック（コンテキストメニュー削除＋ホットキー常駐停止＋自動起動解除）
 > するか、設定画面の「コンテキストメニューから削除」を実行してから `RenameTime` フォルダ全体を削除してください。
 > フォルダを移動した場合は再登録が必要です（レジストリには `relay.vbs` の絶対パスが入ります）。
 
@@ -210,6 +228,15 @@ PyInstaller はこのプログラムが絶対に使わないライブラリま�
 | 隠しファイル | 隠しファイル・システムファイルを処理するか（既定はスキップ） |
 | 連番 | 日付の後に `_001`、`_002`… を付与（桁数と区切り文字を設定可能） |
 | 除外する拡張子 | 例：`.lnk, .tmp` に一致するファイルは対象外 |
+
+### グローバルホットキー（v1.5 新機能）
+**「グローバルホットキー」** タブ：
+
+- 「グローバルホットキーを有効にする」にチェックを入れて保存すると、常駐プロセスが起動し、Windows 起動時の自動開始も登録されます。
+- 入力欄をクリックしてから組み合わせキーを押すと変更できます（Ctrl または Alt が必要、例：`Ctrl+Alt+D`）。【既定に戻す】で既定値に戻ります。
+- 動作：エクスプローラーでファイル／フォルダーを選択中 → 現在の設定で静かに名前変更（結果ウィンドウは出ませんが、元に戻す履歴には記録）；他のアプリで文字入力中 → カーソル位置に今日の日付を挿入（上の日付形式、時刻なし）。
+- 画面に常駐状態と PID、自動起動の有無が表示されます。他のソフトが同じ組み合わせを使用中の場合は、保存時に別の組み合わせを求めるメッセージが出ます。
+- 常駐プロセスは画面ライブラリを読み込まず、アイドル時 CPU は 0%。管理者として実行中のウィンドウにはキー入力が届かない場合があります。
 
 ### 表示言語（v1.1 新機能）
 
@@ -257,14 +284,18 @@ PyInstaller はこのプログラムが絶対に使わないライブラリま�
 ```bat
 RenameTime.exe                  設定ウィンドウを開く
 install.bat                     コンテキストメニューに登録（RenameTime.exe --register と同じ）
-uninstall.bat                   コンテキストメニューから削除（RenameTime.exe --unregister と同じ）
+uninstall.bat                   コンテキストメニューから削除＋ホットキー常駐停止（= --unregister + --hotkey-stop）
 RenameTime.exe --register       コンテキストメニューに登録
 RenameTime.exe --unregister     コンテキストメニューから削除
 RenameTime.exe --status         登録状態を表示
 RenameTime.exe --undo           直前のバッチを元に戻す
+RenameTime.exe --hotkey-start   グローバルホットキー常駐を有効化（自動起動も登録）
+RenameTime.exe --hotkey-stop    常駐を停止して自動起動を解除
+RenameTime.exe --hotkey-status  常駐状態を表示
 rem 内部用：
 RenameTime.exe --run ファイル...  1 バッチを直接実行（CLI・ドラッグ＆ドロップ検証用）
 RenameTime.exe --drain          relay.vbs のキューを回収して実行（コンテキストメニューの実際の入口）
+RenameTime.exe --hotkey         グローバルホットキーを監視する常駐プロセス（自動起動時に呼び出し）
 ```
 
 ファイル／フォルダを `RenameTime.exe` にドロップするとプレビューウィンドウが開きます。
@@ -318,15 +349,17 @@ A: 内部で `\\?\` の長パス API を呼び出しているため、そのま�
 | ファイル | 説明 |
 |---|---|
 | `rename_time.py` | すべてのソースコード（Python + wxPython） |
-| `i18n.py` | 多言語の文言テーブル（129 項目 × 4 言語） |
+| `hotkey.py` | グローバルホットキー基盤（ctypes のみ：RegisterHotKey、Shell.Application で選択項目取得、SendInput で文字入力、常駐メッセージループ。wx 不使用） |
+| `i18n.py` | 多言語の文言テーブル（146 項目 × 4 言語） |
 | `relay.vbs` | コンテキストメニューの中継スクリプト（exe と同じフォルダに配置。項目ごとは軽い呼び出しだけ、メインプロセスは 1 つ） |
 | `install.bat` | コンテキストメニュー登録をワンクリックで実行（zip に同梱） |
-| `uninstall.bat` | コンテキストメニュー削除をワンクリックで実行（zip に同梱） |
+| `uninstall.bat` | コンテキストメニュー削除＋ホットキー常駐停止をワンクリックで実行（zip に同梱） |
 | `RenameTime/` | ビルド済みのプログラムフォルダ（[Releases](../../releases)）：`RenameTime.exe` + `_internal` + `relay.vbs` + `install.bat` + `uninstall.bat` |
 | `test_i18n.py` | 多言語モジュールの自己テスト（キー整合性・プレースホルダ・フォールバック、19 項目） |
 | `test_engine.py` | リネームエンジンの自己テスト（26 項目） |
 | `test_queue.py` | バッチキューの回帰テスト（壊れた行の許容・同時追記・残留ロックの復旧、18 項目） |
 | `test_relay.py` | relay.vbs + `--drain` の端末間テスト（12 ファイル同時 → メインプロセスは 1 つだけ、など 17 項目） |
+| `test_hotkey.py` | グローバルホットキーのテスト（解析、常駐ライフサイクル、実際のキー入力で日付入力、選択項目の改名ロジック、設定画面、CLI — 59 項目） |
 | `cli_smoke_test.py` | exe のコマンドライン動作確認（9 項目） |
 | `shellexec_probe.py` | ShellExecuteW によるコンテキストメニューの実呼び出し検証＋マルチプロセス集約（7 項目） |
 | `gui_smoke_test.py` | GUI スモークテスト（4 言語・言語切替・元に戻すタブ、39 項目） |
@@ -365,6 +398,7 @@ copy relay.vbs install.bat uninstall.bat build\dist\RenameTime\
 python test_i18n.py
 python test_engine.py
 python test_queue.py
+python test_hotkey.py        :: wxPython が必要です（実際に常駐を起動しキーを 1 回送信します）
 python gui_smoke_test.py     :: wxPython が必要です
 python cli_smoke_test.py     :: ビルド済み exe が必要です
 python test_relay.py         :: ビルド済み exe + relay.vbs が必要です

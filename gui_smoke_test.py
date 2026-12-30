@@ -60,7 +60,7 @@ for code, name in rt.i18n.LANGUAGES:
     titles[code] = frame.GetTitle()
     check("%s 窗口标题非空且含 RenameTime" % code,
           bool(frame.GetTitle()) and "RenameTime" in frame.GetTitle(), frame.GetTitle())
-    check("%s 页面数为 5" % code, frame.nb.GetPageCount() == 5, frame.nb.GetPageCount())
+    check("%s 页面数为 6" % code, frame.nb.GetPageCount() == 6, frame.nb.GetPageCount())
     # 收集所有可见文本，确认已本地化（不应出现中文界面串）
     texts = []
     for c in walk(frame):
@@ -71,7 +71,7 @@ for code, name in rt.i18n.LANGUAGES:
     tab_titles = [frame.nb.GetPageText(i) for i in range(frame.nb.GetPageCount())]
     check("%s 标签页已本地化" % code,
           tab_titles == [rt.i18n.tr(k) for k in
-                         ("tab.basic", "tab.advanced", "tab.menu", "tab.undo", "tab.about")],
+                         ("tab.basic", "tab.advanced", "tab.menu", "tab.hotkey", "tab.undo", "tab.about")],
           tab_titles)
     check("%s 基本设置页标签含日期来源" % code, rt.i18n.tr("basic.source") in joined)
     frame.Destroy()

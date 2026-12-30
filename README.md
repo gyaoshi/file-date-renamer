@@ -14,14 +14,30 @@
 ## 下载
 
 前往 **[Releases](../../releases)** 下载（Windows 10/11，无需安装 Python）。
-下载 `RenameTime.zip` 解压后双击 `install.bat`（或 `RenameTime.exe --register`）注册一次右键菜单即可使用；双击 `uninstall.bat` 可注销右键菜单。
+下载 `RenameTime.zip` 解压后双击 `install.bat`（或 `RenameTime.exe --register`）注册一次右键菜单即可使用；双击 `uninstall.bat` 可注销右键菜单并停止快捷键后台。
 
 | 文件 | 大小 | 说明 |
 |---|---|---|
-| `RenameTime.zip` | 12.7 MB | **唯一发行包**。解压得到一个 `RenameTime` 文件夹（含 `RenameTime.exe`、`_internal`、`relay.vbs`、`install.bat`、`uninstall.bat`），**整个文件夹一起用**，不要只拷 exe |
+| `RenameTime.zip` | 12.8 MB | **唯一发行包**。解压得到一个 `RenameTime` 文件夹（含 `RenameTime.exe`、`_internal`、`relay.vbs`、`install.bat`、`uninstall.bat`），**整个文件夹一起用**，不要只拷 exe |
 
 > 程序只有这一种形态：解压即用，无需安装，直接从文件夹加载（不会每次启动自解压）。
 > 右键多选由 `relay.vbs` 转发，主程序始终只起一个进程。
+
+## v1.5.0 新增：全局快捷键（后台常驻，默认 Ctrl+Alt+D）
+
+不用再开右键菜单：一个很小的后台进程常驻待命，按一下快捷键就干活。
+
+| 场景 | 按下 `Ctrl+Alt+D` 后 |
+|---|---|
+| 资源管理器里选中了文件/文件夹 | 按当前设置直接添加日期并改名（与右键菜单同一套规则，静默执行、不弹窗，可在「撤销」页撤销） |
+| 在任意程序输入文字时 | 在光标处插入当天日期（按「日期格式」生成，不含时间；资源管理器地址栏、重命名框同样适用） |
+
+- 打开设置 → **「全局快捷键」** 页，勾选启用并保存即可；点击快捷键输入框后直接按新组合键即可修改（须含 Ctrl 或 Alt），【恢复默认】回到 `Ctrl+Alt+D`。
+- 启用后写入当前用户开机自启动（`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`），开机自动在后台待命；不想用了取消勾选保存，或运行 `uninstall.bat`（注销右键菜单并停止后台）。
+- **很轻**：后台进程不加载界面库，单线程、空闲 CPU 为 0；实测打包版启动约 0.5 秒，空闲工作集约 1.7 MB（触发一次后约 6 MB，私有内存约 16 MB）。
+- 快捷键被其他软件占用时，保存会提示换一个；以管理员身份运行的窗口（UAC 提升）可能收不到模拟按键。
+- 命令行：`RenameTime.exe --hotkey-start` / `--hotkey-stop` / `--hotkey-status`。
+- 新增 `test_hotkey.py`（59 项断言，含真实按键 → 文本框收到中文日期的端到端测试），全部测试 202 项通过。
 
 ## v1.4.1 修复：连续快速右键偶发漏改 + 进一步加速
 
@@ -156,8 +172,10 @@
 
 也可以双击 `RenameTime.exe` 打开设置界面，在 **「右键菜单」** 标签页点 **【注册到右键菜单】**。
 
+需要**全局快捷键**时：打开设置 → **「全局快捷键」** 页，勾选【启用全局快捷键】并保存（默认 `Ctrl+Alt+D`，可自定义；会随 Windows 自动启动）。
+
 > 注册只写入当前用户的注册表（`HKCU\Software\Classes`），**不需要管理员权限**；
-> 注销时双击 `uninstall.bat`（等价于 `RenameTime.exe --unregister`），或在设置里点【从右键菜单移除】，之后删除整个 `RenameTime` 文件夹即可。
+> 注销时双击 `uninstall.bat`（注销右键菜单并停止快捷键后台、取消开机自启），或在设置里点【从右键菜单移除】，之后删除整个 `RenameTime` 文件夹即可。
 > 移动文件夹位置后需要重新注册一次（右键菜单记录的是 `relay.vbs` 的绝对路径）。
 
 ## 二、功能选项（设置界面）
@@ -183,6 +201,15 @@
 | 隐藏文件 | 是否处理隐藏/系统文件（默认跳过） |
 | 序号 | 在日期后追加 `_001`、`_002`…（可设位数和连接符） |
 | 排除扩展名 | 如 `.lnk, .tmp`，命中的文件不处理 |
+
+### 全局快捷键（v1.5 新增）
+在 **「全局快捷键」** 标签页：
+
+- 勾选【启用全局快捷键】并保存后，程序会启动一个后台常驻进程（同时设为开机自启）；
+- 点击快捷键输入框后直接按下想要的组合键即可修改（必须包含 Ctrl 或 Alt，例如 `Ctrl+Alt+D`）；【恢复默认】回到 `Ctrl+Alt+D`；
+- 快捷键作用：资源管理器选中文件/文件夹时 → 按当前设置静默改名（不弹结果窗口，但会记录到撤销历史）；在其他程序输入文字时 → 在光标处插入当天日期（按上方日期格式，不含时间）；
+- 界面会显示后台运行状态与 PID，以及是否已开启开机自启；若快捷键被其他程序占用，保存时会提示换一个；
+- 后台进程不加载界面库，空闲 CPU 为 0；以管理员身份运行的窗口可能收不到模拟按键。
 
 ### 界面语言（v1.1 新增）
 设置窗口最上方「界面语言」下拉框，支持 **简体中文 / English / 日本語 / Русский**：
@@ -222,14 +249,18 @@
 ```bat
 RenameTime.exe                  打开设置界面
 install.bat                     注册右键菜单（等价于 RenameTime.exe --register）
-uninstall.bat                   注销右键菜单（等价于 RenameTime.exe --unregister）
+uninstall.bat                   注销右键菜单并停止快捷键后台（= --unregister + --hotkey-stop）
 RenameTime.exe --register      注册右键菜单
 RenameTime.exe --unregister    注销右键菜单
 RenameTime.exe --status        查看注册状态
 RenameTime.exe --undo          撤销最近一批重命名
+RenameTime.exe --hotkey-start  启用全局快捷键后台常驻（并设置开机自启）
+RenameTime.exe --hotkey-stop   停止后台常驻并取消开机自启
+RenameTime.exe --hotkey-status 查看后台常驻状态
 rem 以下为内部调用：
 RenameTime.exe --run 文件...    直接执行一批（命令行/拖拽测试用）
 RenameTime.exe --drain         收齐 relay.vbs 转发队列后执行（右键菜单实际走的入口）
+RenameTime.exe --hotkey        后台常驻监听全局快捷键（开机自启时调用）
 ```
 
 把文件/文件夹直接拖到 `RenameTime.exe` 图标上 = 打开预览窗口（先看效果再执行）。
@@ -270,15 +301,17 @@ A：程序内部使用 `\\?\` 长路径 API 调用，正常支持。
 | 文件 | 说明 |
 |---|---|
 | `rename_time.py` | 完整源码（Python + wxPython） |
-| `i18n.py` | 多语言词条模块（中/英/日/俄，129 词条 × 4 语言） |
+| `hotkey.py` | 全局快捷键底层模块（纯 ctypes：注册热键、读取资源管理器选中项、模拟文本输入、常驻消息循环，不依赖 wx） |
+| `i18n.py` | 多语言词条模块（中/英/日/俄，146 词条 × 4 语言） |
 | `relay.vbs` | 右键菜单转发脚本（打包时放在 exe 同目录；多选时只起轻量脚本，主程序单进程处理） |
 | `install.bat` | 一键注册右键菜单（打包进 zip） |
-| `uninstall.bat` | 一键注销右键菜单（打包进 zip） |
+| `uninstall.bat` | 一键注销右键菜单并停止快捷键后台（打包进 zip） |
 | `RenameTime/` | 编译好的程序文件夹（见 [Releases](../../releases)）：`RenameTime.exe` + `_internal` + `relay.vbs` + `install.bat` + `uninstall.bat` |
 | `test_i18n.py` | 多语言模块自测（键对齐、占位符、格式化与回退，19 项断言） |
 | `test_engine.py` | 重命名引擎自测脚本（26 项断言） |
 | `test_queue.py` | 右键聚合队列回归测试（坏行容忍、并发追加、残留锁恢复，18 项断言） |
 | `test_relay.py` | relay.vbs + `--drain` 端到端测试（12 文件并发 → 仅 1 个主进程等，17 项断言） |
+| `test_hotkey.py` | 全局快捷键测试（解析、常驻生命周期、真实按键输入日期、选中项改名逻辑、界面页、命令行，59 项断言） |
 | `cli_smoke_test.py` | exe 命令行端到端测试（9 项断言） |
 | `shellexec_probe.py` | 右键菜单真实调用验证（ShellExecuteW + 多进程聚合，7 项断言） |
 | `gui_smoke_test.py` | GUI 冒烟测试（四种语言建窗、切换重建、撤销页，39 项断言） |
@@ -318,6 +351,7 @@ copy relay.vbs install.bat uninstall.bat build\dist\RenameTime\
 python test_i18n.py
 python test_engine.py
 python test_queue.py
+python test_hotkey.py        :: 需 wxPython（会实际启动快捷键后台并发送一次按键）
 python gui_smoke_test.py     :: 需 wxPython
 python cli_smoke_test.py     :: 需先打包 exe
 python test_relay.py         :: 需先打包 exe + relay.vbs
