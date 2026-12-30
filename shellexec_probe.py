@@ -114,8 +114,20 @@ def main():
     log = tail(5)
     print("  " + (log.strip().splitlines()[-1] if log.strip() else "(无)"))
     check("无效路径被记录为失败原因", "路径不存在" in log or "跳过 1" in log, log[-300:])
-    subprocess.run(["taskkill", "/F", "/IM", "RenameTime.exe"],
-                   capture_output=True)
+    # 只清理本测试 HOME 下的进程，绝不误杀用户正在运行的后台常驻（--hotkey）
+    try:
+        import psutil
+        home_norm = os.path.normcase(os.path.abspath(HOME))
+        for pr in psutil.process_iter(["name"]):
+            try:
+                if not pr.info["name"] or pr.info["name"].lower() != "renametime.exe":
+                    continue
+                if os.path.normcase(os.path.abspath(pr.environ().get("RENAMETIME_HOME", ""))) == home_norm:
+                    pr.kill()
+            except Exception:
+                pass
+    except Exception:
+        pass
 
     shutil.rmtree(BASE, ignore_errors=True)
     print("\n结果：%d 通过，%d 失败" % (PASS, FAIL))

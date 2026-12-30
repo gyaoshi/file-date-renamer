@@ -82,7 +82,21 @@ for code in ("zh", "en", "ja", "ru"):
     subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
     time.sleep(1.5)
 
-subprocess.run(["taskkill", "/F", "/IM", "RenameTime.exe"], capture_output=True)
+# 只清理本测试 HOME 下的进程，绝不误杀用户正在运行的后台常驻（--hotkey）
+try:
+    import psutil
+    base_norm = os.path.normcase(os.path.abspath(BASE))
+    for pr in psutil.process_iter(["name"]):
+        try:
+            if not pr.info["name"] or pr.info["name"].lower() != "renametime.exe":
+                continue
+            home_env = pr.environ().get("RENAMETIME_HOME", "")
+            if home_env and os.path.normcase(os.path.abspath(home_env)).startswith(base_norm):
+                pr.kill()
+        except Exception:
+            pass
+except Exception:
+    pass
 shutil.rmtree(BASE, ignore_errors=True)
 
 print("")
